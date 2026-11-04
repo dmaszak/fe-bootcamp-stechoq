@@ -22,7 +22,14 @@ describe('filterMenu', () => {
 
   it('Admin melihat masterdata beserta submenunya', () => {
     const masterdata = filterMenu(canFor('Admin')).find(item => item.label === 'Masterdata')
-    expect(labels(masterdata.children)).toEqual(['Shift'])
+    expect(labels(masterdata.children)).toEqual([
+      'Shift',
+      'Mesin',
+      'Item / Part',
+      'Abnormality',
+      'Production Setup',
+      'Defect'
+    ])
   })
 
   it('tidak menyertakan permission dan tidak mengubah menu asli', () => {
