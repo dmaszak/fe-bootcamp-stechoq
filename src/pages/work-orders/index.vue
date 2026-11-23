@@ -17,6 +17,7 @@ import { WO_STATUS, availableActions, getWoStatus } from '../../config/workOrder
 import { formatDateOnly, todayWib } from '../../utils/date'
 import { formatNumber } from '../../utils/format'
 import ReasonModal from '../../components/ReasonModal.vue'
+import MonthlyPlanUpload from '../../components/MonthlyPlanUpload.vue'
 
 definePage({ meta: { permission: 'workorder:read' } })
 
@@ -41,8 +42,8 @@ const columns = [
   { accessorKey: 'number', header: 'Nomor' },
   { accessorKey: 'productionDate', header: 'Tanggal' },
   { accessorKey: 'shiftName', header: 'Shift' },
-  { accessorKey: 'machineCode', header: 'Mesin' },
-  { accessorKey: 'partNumber', header: 'Part' },
+  { accessorKey: 'machineName', header: 'Mesin' },
+  { accessorKey: 'partName', header: 'Part' },
   { accessorKey: 'plannedQty', header: 'Rencana' },
   { accessorKey: 'status', header: 'Status' },
   { id: 'actions', header: '' }
@@ -85,15 +86,26 @@ async function runAction(wo, action, reason) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Bentuk WO harian dari rencana bulanan (workorder:write)
+// 3. Unggah rencana bulanan (.xlsx) dan bentuk WO harian (workorder:write)
 // ---------------------------------------------------------------------------
+
+const uploadOpen = ref(false)
+const lastUploadedPlan = ref(null) // { month, rowCount } untuk memudahkan lanjut bentuk WO
+
+function onPlanCommitted(result) {
+  uploadOpen.value = false
+  lastUploadedPlan.value = result
+}
 
 const generateOpen = ref(false)
 const generateDate = ref('')
 const generating = ref(false)
 
-function openGenerate() {
-  generateDate.value = filters.productionDate || todayWib()
+function openGenerate(defaultDate) {
+  const suggested = typeof defaultDate === 'string' && defaultDate
+    ? defaultDate
+    : (lastUploadedPlan.value ? `${lastUploadedPlan.value.month}-01` : '')
+  generateDate.value = suggested || filters.productionDate || todayWib()
   generateOpen.value = true
 }
 
@@ -108,6 +120,7 @@ async function generate() {
       icon: 'i-lucide-check'
     })
     generateOpen.value = false
+    lastUploadedPlan.value = null
     // Tampilkan WO tanggal itu; bila filternya sudah sama, watcher tidak jalan, jadi muat ulang manual
     if (filters.productionDate === generateDate.value) reload()
     else filters.productionDate = generateDate.value
@@ -130,9 +143,17 @@ async function generate() {
         <template #right>
           <UButton
             v-if="auth.can('workorder:write')"
+            icon="i-lucide-upload"
+            label="Unggah rencana (.xlsx)"
+            color="neutral"
+            variant="outline"
+            @click="uploadOpen = true"
+          />
+          <UButton
+            v-if="auth.can('workorder:write')"
             icon="i-lucide-calendar-plus"
             label="Bentuk WO dari rencana"
-            @click="openGenerate"
+            @click="openGenerate()"
           />
         </template>
       </UDashboardNavbar>
@@ -165,6 +186,20 @@ async function generate() {
     </template>
 
     <template #body>
+      <UAlert
+        v-if="lastUploadedPlan"
+        color="success"
+        variant="subtle"
+        icon="i-lucide-file-check"
+        :title="`Rencana ${lastUploadedPlan.month} (${formatNumber(lastUploadedPlan.rowCount)} baris) tersimpan`"
+        description="Lanjutkan dengan membentuk WO Draft untuk tanggal yang diinginkan."
+        :actions="[
+          { label: `Bentuk WO (${lastUploadedPlan.month}-01)`, icon: 'i-lucide-calendar-plus', color: 'success', variant: 'outline', onClick: () => openGenerate(`${lastUploadedPlan.month}-01`) }
+        ]"
+        close
+        @update:open="value => { if (!value) lastUploadedPlan = null }"
+      />
+
       <UAlert
         v-if="error"
         color="error"
@@ -252,6 +287,17 @@ async function generate() {
     :loading="busy"
     @confirm="reason => runAction(pending.wo, pending.action, reason)"
   />
+
+  <UModal
+    v-model:open="uploadOpen"
+    title="Unggah rencana bulanan (.xlsx)"
+    description="Pratinjau per baris sebelum menyimpan. Simpan semua terkunci bila ada baris bermasalah."
+    :ui="{ content: 'sm:max-w-5xl' }"
+  >
+    <template #body>
+      <MonthlyPlanUpload v-if="uploadOpen" @committed="onPlanCommitted" />
+    </template>
+  </UModal>
 
   <UModal
     v-model:open="generateOpen"
