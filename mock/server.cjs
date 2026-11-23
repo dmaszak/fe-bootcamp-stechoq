@@ -11,6 +11,7 @@
  *   MOCK_DROP_ACK=0.2     20% ack /production sengaja tidak dikirim setelah data tersimpan
  *   MOCK_AUTO_SHOOT=1     simulator otomatis untuk MC-03
  *   MOCK_DELAY=0          jeda buatan setiap permintaan REST (bawaan 300 ms)
+ *   MOCK_PORT=3100        port lain bila 3000 dipakai BE lokal (bawaan 3000)
  *
  * Hanya untuk belajar: kata sandi disimpan apa adanya dan kunci token tertulis di kode.
  */
@@ -21,10 +22,13 @@ const crypto = require('node:crypto')
 const jsonServer = require('json-server')
 const { Server } = require('socket.io')
 const { z } = require('zod')
+const multer = require('multer')
+const { FileError, readRows, validateRows } = require('./monthlyPlans.cjs')
 const setupProduction = require('./production.cjs')
 const setupAndon = require('./andon.cjs')
 
-const PORT = 3000
+// Sama dengan port BE. MOCK_PORT hanya untuk menjalankan mock berdampingan dengan BE lokal.
+const PORT = Number(process.env.MOCK_PORT ?? 3000)
 const ALLOWED_ORIGIN = 'http://localhost:5173'
 const TOKEN_TTL_S = Number(process.env.MOCK_TOKEN_TTL ?? 28800)
 const DROP_ACK_RATE = Number(process.env.MOCK_DROP_ACK ?? 0)
@@ -267,6 +271,106 @@ function productivityReport(filter) {
 }
 
 // ---------------------------------------------------------------------------
+// Work order: bentuk data dan perpindahan status
+// ---------------------------------------------------------------------------
+
+function nextId(collection) {
+  return (db.get(collection).maxBy('id').value()?.id ?? 0) + 1
+}
+
+// Bentuk work order dengan mesin, item, dan shift (lihat KONTRAK-API.md bagian 4)
+function presentWorkOrder(workOrder) {
+  const machine = db.get('machines').find({ id: workOrder.machineId }).value()
+  const item = db.get('items').find({ id: workOrder.itemId }).value()
+  const shift = workOrder.shiftId ? db.get('shifts').find({ id: workOrder.shiftId }).value() : null
+  return {
+    ...workOrder,
+    machine: machine ? { id: machine.id, code: machine.code, name: machine.name } : null,
+    item: item ? { id: item.id, partNumber: item.partNumber, partName: item.partName, plannedCtSec: item.plannedCtSec } : null,
+    shift: shift ? { id: shift.id, name: shift.name, startTime: shift.startTime, endTime: shift.endTime } : null
+  }
+}
+
+function addHistory(workOrderId, action, fromStatus, toStatus, userId, reason = null) {
+  db.get('workOrderHistory').push({
+    id: nextId('workOrderHistory'),
+    workOrderId,
+    action,
+    fromStatus,
+    toStatus,
+    reason,
+    userId: userId ?? null,
+    createdAt: new Date().toISOString()
+  }).write()
+}
+
+/** Ubah status satu WO dan catat riwayatnya. */
+function transitionWorkOrder(workOrder, toStatus, action, userId, reason = null) {
+  const fromStatus = workOrder.status
+  const updated = db.get('workOrders').find({ id: workOrder.id }).assign({
+    status: toStatus,
+    // Alasan hanya untuk tolak dan batal; aksi lain mengosongkannya
+    statusReason: reason,
+    updatedAt: new Date().toISOString()
+  }).write()
+  addHistory(workOrder.id, action, fromStatus, toStatus, userId, reason)
+  return updated
+}
+
+// Nomor WO PROD-YYYYMMDD-NNNN, berurutan per tanggal produksi
+function nextWorkOrderNumber(productionDate) {
+  const prefix = `PROD-${productionDate.replaceAll('-', '')}-`
+  const last = db.get('workOrders')
+    .filter(row => row.number.startsWith(prefix))
+    .map(row => Number(row.number.slice(prefix.length)))
+    .max()
+    .value()
+  return `${prefix}${String((Number.isFinite(last) ? last : 0) + 1).padStart(4, '0')}`
+}
+
+function createWorkOrder(fields, action, userId) {
+  const now = new Date().toISOString()
+  const workOrder = {
+    id: nextId('workOrders'),
+    number: nextWorkOrderNumber(fields.productionDate),
+    productionDate: fields.productionDate,
+    shiftId: fields.shiftId,
+    machineId: fields.machineId,
+    itemId: fields.itemId,
+    monthlyPlanId: fields.monthlyPlanId ?? null,
+    planQty: fields.planQty,
+    plannedCtSec: fields.plannedCtSec,
+    plannedDandoriMin: fields.plannedDandoriMin ?? 0,
+    status: 'DRAFT',
+    statusReason: null,
+    createdAt: now,
+    updatedAt: now
+  }
+  db.get('workOrders').push(workOrder).write()
+  addHistory(workOrder.id, action, null, 'DRAFT', userId)
+  return workOrder
+}
+
+// Tabel perpindahan status milik server. Sengaja TIDAK membaca
+// src/config/workOrder.js: server yang menentukan, FE hanya menyalin.
+const WO_TRANSITIONS = {
+  submit: { from: ['DRAFT'], to: 'WAITING_APPROVAL', permission: 'workorder:write', history: 'SUBMIT', verb: 'diajukan' },
+  approve: { from: ['WAITING_APPROVAL'], to: 'APPROVED', permission: 'workorder:approve', history: 'APPROVE', verb: 'disetujui' },
+  reject: { from: ['WAITING_APPROVAL'], to: 'REJECTED', permission: 'workorder:approve', history: 'REJECT', verb: 'ditolak', needsReason: true },
+  cancel: { from: ['DRAFT', 'WAITING_APPROVAL', 'APPROVED', 'IN_PROGRESS'], to: 'CANCELLED', permission: 'workorder:approve', history: 'CANCEL', verb: 'dibatalkan', needsReason: true }
+}
+
+const WO_STATUS_LABELS = {
+  DRAFT: 'Draft',
+  WAITING_APPROVAL: 'Menunggu persetujuan',
+  APPROVED: 'Disetujui',
+  REJECTED: 'Ditolak',
+  IN_PROGRESS: 'Berjalan',
+  FINISHED: 'Selesai',
+  CANCELLED: 'Dibatalkan'
+}
+
+// ---------------------------------------------------------------------------
 // Aplikasi HTTP
 // ---------------------------------------------------------------------------
 
@@ -302,7 +406,10 @@ async function main() {
   // /production (yang mengisi) dan /andon (yang membaca)
   const connectedMachines = new Set()
   const andon = setupAndon({ io, db, auth, connectedMachines })
-  const production = setupProduction({ io, db, auth, andon, connectedMachines, dropAckRate: DROP_ACK_RATE })
+  const production = setupProduction({
+    io, db, auth, andon, connectedMachines, dropAckRate: DROP_ACK_RATE,
+    workOrders: { present: presentWorkOrder, transition: transitionWorkOrder }
+  })
 
   // Khusus demo, di luar kontrak: jumlah Shoot yang tersimpan per sesi
   app.get('/__mock/cycles', (req, res) => {
@@ -388,27 +495,23 @@ async function main() {
   // Work order
   // -------------------------------------------------------------------------
 
-  // Bentuk work order dengan mesin dan item (asumsi, lihat KONTRAK-API.md)
-  function presentWorkOrder(workOrder) {
-    const machine = db.get('machines').find({ id: workOrder.machineId }).value()
-    const item = db.get('items').find({ id: workOrder.itemId }).value()
-    return {
-      ...workOrder,
-      machine: machine && { id: machine.id, code: machine.code, name: machine.name },
-      item: item && { id: item.id, partNumber: item.partNumber, partName: item.partName, plannedCtSec: item.plannedCtSec }
-    }
-  }
-
   // Operator hanya melihat work order mesin yang dipegangnya
   function visibleWorkOrders(user) {
     return db.get('workOrders').filter(row => user.role !== 'Operator' || user.machineIds.includes(row.machineId))
   }
 
+  const DATE_ONLY = z.string({ error: 'Tanggal produksi wajib diisi' }).regex(DATE_PATTERN, 'Tanggal produksi wajib berformat YYYY-MM-DD')
+
   api.get('/work-orders', requirePermission('workorder:read'), (req, res) => {
     const page = Math.max(Number(req.query.page) || 1, 1)
     const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100)
+    const search = String(req.query.search ?? '').trim().toLowerCase()
     const rows = visibleWorkOrders(req.user)
       .filter(row => !req.query.status || row.status === req.query.status)
+      .filter(row => !req.query.productionDate || row.productionDate === req.query.productionDate)
+      .filter(row => !search || row.number.toLowerCase().includes(search))
+      // Sama dengan BE: tanggal terbaru dulu, lalu nomor
+      .orderBy(['productionDate', 'number'], ['desc', 'asc'])
       .value()
     res.json({
       data: rows.slice((page - 1) * limit, page * limit).map(presentWorkOrder),
@@ -419,7 +522,205 @@ async function main() {
   api.get('/work-orders/:id', requirePermission('workorder:read'), (req, res) => {
     const workOrder = visibleWorkOrders(req.user).find({ id: Number(req.params.id) }).value()
     if (!workOrder) return sendError(res, 404, 'NOT_FOUND', 'Work order tidak ditemukan')
-    res.json({ data: presentWorkOrder(workOrder) })
+    const history = db.get('workOrderHistory').filter({ workOrderId: workOrder.id }).sortBy('id').value()
+      .map(({ userId, workOrderId: _workOrderId, ...entry }) => {
+        const user = userId ? db.get('users').find({ id: userId }).value() : null
+        return { ...entry, user: user ? { id: user.id, name: user.name } : null }
+      })
+    res.json({ data: { ...presentWorkOrder(workOrder), history } })
+  })
+
+  const workOrderSchema = z.object({
+    productionDate: DATE_ONLY,
+    shiftId: z.number({ error: 'Shift wajib dipilih' }).int(),
+    machineId: z.number({ error: 'Mesin wajib dipilih' }).int(),
+    itemId: z.number({ error: 'Part wajib dipilih' }).int(),
+    planQty: z.number({ error: 'Rencana wajib diisi' }).int('Rencana harus bilangan bulat').min(1, 'Rencana minimal 1'),
+    plannedCtSec: z.number().positive('CT harus lebih dari 0 detik').optional(),
+    plannedDandoriMin: z.number().int('Dandori harus bilangan bulat').min(0, 'Dandori minimal 0 menit').optional()
+  })
+
+  api.post('/work-orders', requirePermission('workorder:write'), (req, res) => {
+    const body = validate(workOrderSchema, req.body, res)
+    if (!body) return
+
+    // Rujukan masterdata tidak valid → VALIDATION_ERROR pada field terkait, sama dengan BE
+    const issue = (field, message) => sendError(res, 400, 'VALIDATION_ERROR', MESSAGES.VALIDATION_ERROR, [{ path: [field], message, code: 'custom' }])
+    const machine = db.get('machines').find({ id: body.machineId, isActive: true }).value()
+    if (!machine) return issue('machineId', 'Mesin tidak ditemukan atau nonaktif')
+    const item = db.get('items').find({ id: body.itemId, isActive: true }).value()
+    if (!item) return issue('itemId', 'Part tidak ditemukan atau nonaktif')
+    if (!(machine.itemIds ?? []).includes(item.id)) return issue('itemId', `Part ${item.partNumber} tidak terdaftar di mesin ${machine.code}`)
+    if (!db.get('shifts').find({ id: body.shiftId, isActive: true }).value()) return issue('shiftId', 'Shift tidak ditemukan atau nonaktif')
+
+    const workOrder = createWorkOrder({ ...body, plannedCtSec: body.plannedCtSec ?? item.plannedCtSec }, 'CREATE', req.user.id)
+    res.status(201).json({ data: presentWorkOrder(workOrder) })
+  })
+
+  api.post('/work-orders/generate', requirePermission('workorder:write'), (req, res) => {
+    const body = validate(z.object({ productionDate: DATE_ONLY }), req.body, res)
+    if (!body) return
+
+    const plans = db.get('monthlyPlans').filter({ productionDate: body.productionDate }).sortBy(['machineId', 'shiftId']).value()
+    const created = []
+    let skipped = 0
+    for (const plan of plans) {
+      // Baris rencana yang sudah punya WO aktif tidak dibentuk lagi
+      const exists = db.get('workOrders').find(row => row.productionDate === plan.productionDate && row.machineId === plan.machineId
+        && row.shiftId === plan.shiftId && row.itemId === plan.itemId && !['REJECTED', 'CANCELLED'].includes(row.status)).value()
+      if (exists) {
+        skipped += 1
+        continue
+      }
+      created.push(createWorkOrder({
+        productionDate: plan.productionDate,
+        shiftId: plan.shiftId,
+        machineId: plan.machineId,
+        itemId: plan.itemId,
+        monthlyPlanId: plan.id,
+        planQty: plan.plannedQty,
+        plannedCtSec: plan.plannedCtSec,
+        plannedDandoriMin: plan.plannedDandoriMin
+      }, 'GENERATE', req.user.id))
+    }
+    res.status(201).json({ data: created.map(presentWorkOrder), meta: { created: created.length, skipped } })
+  })
+
+  // Aksi status: POST /work-orders/:id/submit|approve|reject|cancel
+  api.post('/work-orders/:id/:action', (req, res) => {
+    const transition = WO_TRANSITIONS[req.params.action]
+    if (!transition) return sendError(res, 404, 'NOT_FOUND', 'Endpoint tidak ditemukan')
+    if (!req.user.permissions.includes(transition.permission)) return sendError(res, 403, 'FORBIDDEN')
+
+    const workOrder = visibleWorkOrders(req.user).find({ id: Number(req.params.id) }).value()
+    if (!workOrder) return sendError(res, 404, 'NOT_FOUND', 'Work order tidak ditemukan')
+
+    // Alasan diperiksa sebelum status, sama dengan BE
+    let reason = null
+    if (transition.needsReason) {
+      reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : ''
+      if (!reason) return sendError(res, 400, 'REASON_REQUIRED', 'Alasan wajib diisi')
+      if (reason.length > 500) {
+        return sendError(res, 400, 'VALIDATION_ERROR', MESSAGES.VALIDATION_ERROR, [{ path: ['reason'], message: 'Alasan maksimal 500 karakter', code: 'too_big' }])
+      }
+    }
+
+    if (!transition.from.includes(workOrder.status)) {
+      return sendError(res, 409, 'INVALID_TRANSITION',
+        `Work order berstatus ${WO_STATUS_LABELS[workOrder.status] ?? workOrder.status} tidak bisa ${transition.verb}`,
+        { status: workOrder.status, action: req.params.action })
+    }
+
+    // Membatalkan WO yang sedang berjalan sekaligus menutup sesi shift-nya
+    if (req.params.action === 'cancel' && workOrder.status === 'IN_PROGRESS') {
+      const open = db.get('shiftSessions').find({ workOrderId: workOrder.id, finishedAt: null }).value()
+      if (open) production.finishSession(open, { userId: req.user.id, finishWorkOrder: false })
+    }
+
+    const updated = transitionWorkOrder(workOrder, transition.to, transition.history, req.user.id, reason)
+    res.json({ data: presentWorkOrder(updated) })
+  })
+
+  // -------------------------------------------------------------------------
+  // Rencana bulanan (unggah Excel dua langkah)
+  // -------------------------------------------------------------------------
+
+  const MAX_FILE_BYTES = 2 * 1024 * 1024
+  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_FILE_BYTES, files: 1 } }).single('file')
+  const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/
+
+  // Membaca multipart lalu memvalidasi berkas; hasilnya baris + error per baris
+  function readPlanUpload(req, res, next) {
+    upload(req, res, (error) => {
+      if (error) {
+        const message = error.code === 'LIMIT_FILE_SIZE' ? 'Ukuran berkas maksimal 2 MB' : 'Berkas tidak bisa dibaca; kirim satu berkas pada field "file"'
+        return sendError(res, 400, 'INVALID_FILE', message)
+      }
+      const month = String(req.body?.month ?? '')
+      const issues = []
+      if (!req.file) issues.push({ path: ['file'], message: 'Berkas rencana wajib diunggah', code: 'custom' })
+      if (!MONTH_PATTERN.test(month)) issues.push({ path: ['month'], message: 'Bulan wajib berformat YYYY-MM', code: 'custom' })
+      if (issues.length) return sendError(res, 400, 'VALIDATION_ERROR', MESSAGES.VALIDATION_ERROR, issues)
+
+      try {
+        res.locals.month = month
+        res.locals.rows = validateRows(readRows(req.file.buffer), month, db)
+        next()
+      } catch (err) {
+        if (err instanceof FileError) return sendError(res, 400, 'INVALID_FILE', err.message)
+        next(err)
+      }
+    })
+  }
+
+  // `resolved` hanya untuk penyimpanan, tidak dikirim ke FE
+  const previewRow = ({ resolved: _resolved, ...row }) => row
+
+  api.post('/monthly-plans/preview', requirePermission('workorder:write'), readPlanUpload, (req, res) => {
+    const { rows, month } = res.locals
+    res.json({
+      data: rows.map(previewRow),
+      meta: { month, total: rows.length, errorCount: rows.filter(row => row.errors.length > 0).length }
+    })
+  })
+
+  api.post('/monthly-plans/commit', requirePermission('workorder:write'), readPlanUpload, (req, res) => {
+    const { rows, month } = res.locals
+    const invalid = rows.filter(row => row.errors.length > 0)
+    if (invalid.length) {
+      return sendError(res, 422, 'PLAN_HAS_ERRORS', `${invalid.length} baris bermasalah, tidak ada yang disimpan`, {
+        errorCount: invalid.length,
+        rows: invalid.map(({ line, errors }) => ({ line, errors }))
+      })
+    }
+
+    // Semua atau tidak sama sekali: rencana lama bulan ini diganti seluruhnya.
+    // WO yang sudah dibentuk dari rencana lama tetap ada, rujukannya dikosongkan.
+    const inMonth = row => row.productionDate.startsWith(`${month}-`)
+    const old = db.get('monthlyPlans').filter(inMonth).value()
+    const oldIds = new Set(old.map(row => row.id))
+    db.get('workOrders').filter(row => oldIds.has(row.monthlyPlanId)).each((row) => { row.monthlyPlanId = null }).value()
+    db.get('monthlyPlans').remove(inMonth).write()
+
+    let id = nextId('monthlyPlans')
+    const now = new Date().toISOString()
+    for (const row of rows) {
+      db.get('monthlyPlans').push({
+        id: id++,
+        productionDate: row.date,
+        ...row.resolved,
+        plannedQty: row.plannedQty,
+        plannedCtSec: row.plannedCtSec,
+        plannedDandoriMin: row.plannedDandoriMin,
+        createdAt: now
+      }).value()
+    }
+    db.write()
+    res.status(201).json({ data: { month, rowCount: rows.length, replacedCount: old.length } })
+  })
+
+  api.get('/monthly-plans', requirePermission('workorder:write'), (req, res) => {
+    const page = Math.max(Number(req.query.page) || 1, 1)
+    const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100)
+    const month = String(req.query.month ?? '')
+    if (month && !MONTH_PATTERN.test(month)) return sendError(res, 400, 'INVALID_FILTER', 'Parameter month wajib berformat YYYY-MM')
+
+    const rows = db.get('monthlyPlans')
+      .filter(row => !month || row.productionDate.startsWith(`${month}-`))
+      .sortBy(['productionDate', 'machineId', 'shiftId'])
+      .value()
+    const present = (plan) => {
+      const machine = db.get('machines').find({ id: plan.machineId }).value()
+      const item = db.get('items').find({ id: plan.itemId }).value()
+      const shift = db.get('shifts').find({ id: plan.shiftId }).value()
+      return {
+        ...plan,
+        machine: machine && { id: machine.id, code: machine.code, name: machine.name },
+        item: item && { id: item.id, partNumber: item.partNumber, partName: item.partName },
+        shift: shift && { id: shift.id, name: shift.name }
+      }
+    }
+    res.json({ data: rows.slice((page - 1) * limit, page * limit).map(present), meta: { page, limit, total: rows.length } })
   })
 
   // -------------------------------------------------------------------------
@@ -433,13 +734,14 @@ async function main() {
     note: z.string().max(200, 'Catatan maksimal 200 karakter').optional()
   })
 
-  function findOwnSession(req, res) {
+  // Sesi di mesin yang dipegang pengguna; mesin lain dijawab 404 seperti BE
+  function findOwnSession(req, res, { open = true } = {}) {
     const session = db.get('shiftSessions').find({ id: Number(req.params.id) }).value()
     if (!session || !req.user.machineIds.includes(session.machineId)) {
       sendError(res, 404, 'NOT_FOUND', 'Sesi shift tidak ditemukan')
       return null
     }
-    if (session.finishedAt) {
+    if (open && session.finishedAt) {
       sendError(res, 409, 'SESSION_CLOSED', 'Sesi shift sudah diakhiri')
       return null
     }
@@ -453,7 +755,9 @@ async function main() {
     const workOrder = visibleWorkOrders(req.user).find({ id: body.workOrderId }).value()
     if (!workOrder) return sendError(res, 404, 'NOT_FOUND', 'Work order tidak ditemukan')
     if (workOrder.status !== 'APPROVED') {
-      return sendError(res, 409, 'INVALID_TRANSITION', 'Work order belum disetujui')
+      return sendError(res, 409, 'INVALID_TRANSITION',
+        `Work order berstatus ${WO_STATUS_LABELS[workOrder.status] ?? workOrder.status} tidak bisa dimulai`,
+        { status: workOrder.status, action: 'start' })
     }
 
     const result = production.startSession(workOrder, req.user.id)
@@ -466,7 +770,24 @@ async function main() {
   api.post('/shift-sessions/:id/finish', requirePermission('production:operate'), (req, res) => {
     const session = findOwnSession(req, res)
     if (!session) return
-    res.json({ data: production.finishSession(session) })
+    res.json({ data: production.finishSession(session, { userId: req.user.id }) })
+  })
+
+  // ?open=true: sesi yang masih terbuka di mesin pengguna (untuk melanjutkan sesi, P07)
+  api.get('/shift-sessions', requirePermission('production:operate'), (req, res) => {
+    const rows = db.get('shiftSessions')
+      .filter(row => req.user.machineIds.includes(row.machineId))
+      .filter(row => req.query.open !== 'true' || row.finishedAt === null)
+      .orderBy(['startedAt'], ['desc'])
+      .take(100)
+      .value()
+    res.json({ data: rows.map(production.publicSession), meta: { page: 1, limit: 100, total: rows.length } })
+  })
+
+  api.get('/shift-sessions/:id', requirePermission('production:operate'), (req, res) => {
+    const session = findOwnSession(req, res, { open: false })
+    if (!session) return
+    res.json({ data: production.publicSession(session) })
   })
 
   api.post('/shift-sessions/:id/defects', requirePermission('production:operate'), (req, res) => {

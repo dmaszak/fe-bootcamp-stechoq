@@ -17,9 +17,9 @@
     { "id": 3, "name": "Non-shift", "startTime": "08:00", "endTime": "17:00", "breakMinutes": 60, "isActive": false }
   ],
   "machines": [
-    { "id": 1, "code": "MC-01", "name": "Press 01", "line": "Line A", "isActive": true },
-    { "id": 2, "code": "MC-02", "name": "Press 02", "line": "Line A", "isActive": true },
-    { "id": 3, "code": "MC-03", "name": "Press 03", "line": "Line B", "isActive": true }
+    { "id": 1, "code": "MC-01", "name": "Press 01", "line": "Line A", "isActive": true, "itemIds": [1, 2] },
+    { "id": 2, "code": "MC-02", "name": "Press 02", "line": "Line A", "isActive": true, "itemIds": [2] },
+    { "id": 3, "code": "MC-03", "name": "Press 03", "line": "Line B", "isActive": true, "itemIds": [3] }
   ],
   "items": [
     { "id": 1, "partNumber": "P-001", "partName": "Cover A", "plannedCtSec": 30, "isActive": true },
@@ -44,11 +44,34 @@
     { "id": 3, "code": "DF-03", "name": "Sink mark", "isActive": true }
   ],
   "workOrders": [
-    { "id": 1, "number": "PROD-20261008-0001", "productionDate": "2026-10-08", "machineId": 1, "itemId": 1, "planQty": 800, "status": "APPROVED" },
-    { "id": 2, "number": "PROD-20261008-0002", "productionDate": "2026-10-08", "machineId": 2, "itemId": 2, "planQty": 500, "status": "APPROVED" },
-    { "id": 3, "number": "PROD-20261008-0003", "productionDate": "2026-10-08", "machineId": 3, "itemId": 3, "planQty": 6000, "status": "APPROVED" },
-    { "id": 4, "number": "PROD-20261009-0001", "productionDate": "2026-10-09", "machineId": 1, "itemId": 2, "planQty": 600, "status": "DRAFT" }
+    { "id": 1, "number": "PROD-20261008-0001", "productionDate": "2026-10-08", "shiftId": 1, "machineId": 1, "itemId": 1, "monthlyPlanId": null, "planQty": 800, "plannedCtSec": 30, "plannedDandoriMin": 0, "status": "APPROVED", "statusReason": null, "createdAt": "2026-11-16T01:00:00.000Z", "updatedAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 2, "number": "PROD-20261008-0002", "productionDate": "2026-10-08", "shiftId": 1, "machineId": 2, "itemId": 2, "monthlyPlanId": null, "planQty": 500, "plannedCtSec": 45, "plannedDandoriMin": 0, "status": "APPROVED", "statusReason": null, "createdAt": "2026-11-16T01:00:00.000Z", "updatedAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 3, "number": "PROD-20261008-0003", "productionDate": "2026-10-08", "shiftId": 1, "machineId": 3, "itemId": 3, "monthlyPlanId": null, "planQty": 6000, "plannedCtSec": 4, "plannedDandoriMin": 0, "status": "APPROVED", "statusReason": null, "createdAt": "2026-11-16T01:00:00.000Z", "updatedAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 4, "number": "PROD-20261009-0001", "productionDate": "2026-10-09", "shiftId": 1, "machineId": 1, "itemId": 2, "monthlyPlanId": null, "planQty": 600, "plannedCtSec": 45, "plannedDandoriMin": 0, "status": "DRAFT", "statusReason": null, "createdAt": "2026-11-16T01:00:00.000Z", "updatedAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 5, "number": "PROD-20261123-0001", "productionDate": "2026-11-23", "shiftId": 1, "machineId": 1, "itemId": 1, "monthlyPlanId": null, "planQty": 800, "plannedCtSec": 3, "plannedDandoriMin": 0, "status": "APPROVED", "statusReason": null, "createdAt": "2026-11-16T01:00:00.000Z", "updatedAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 6, "number": "PROD-20261123-0002", "productionDate": "2026-11-23", "shiftId": 2, "machineId": 1, "itemId": 2, "monthlyPlanId": null, "planQty": 600, "plannedCtSec": 45, "plannedDandoriMin": 0, "status": "APPROVED", "statusReason": null, "createdAt": "2026-11-16T01:00:00.000Z", "updatedAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 7, "number": "PROD-20261123-0003", "productionDate": "2026-11-23", "shiftId": 1, "machineId": 2, "itemId": 2, "monthlyPlanId": null, "planQty": 500, "plannedCtSec": 45, "plannedDandoriMin": 0, "status": "APPROVED", "statusReason": null, "createdAt": "2026-11-16T01:00:00.000Z", "updatedAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 8, "number": "PROD-20261123-0004", "productionDate": "2026-11-23", "shiftId": 1, "machineId": 3, "itemId": 3, "monthlyPlanId": null, "planQty": 6000, "plannedCtSec": 4, "plannedDandoriMin": 0, "status": "WAITING_APPROVAL", "statusReason": null, "createdAt": "2026-11-16T01:00:00.000Z", "updatedAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 9, "number": "PROD-20261123-0005", "productionDate": "2026-11-23", "shiftId": 2, "machineId": 2, "itemId": 2, "monthlyPlanId": null, "planQty": 400, "plannedCtSec": 45, "plannedDandoriMin": 0, "status": "WAITING_APPROVAL", "statusReason": null, "createdAt": "2026-11-16T01:00:00.000Z", "updatedAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 10, "number": "PROD-20261124-0001", "productionDate": "2026-11-24", "shiftId": 1, "machineId": 1, "itemId": 1, "monthlyPlanId": null, "planQty": 800, "plannedCtSec": 30, "plannedDandoriMin": 0, "status": "DRAFT", "statusReason": null, "createdAt": "2026-11-16T01:00:00.000Z", "updatedAt": "2026-11-16T01:00:00.000Z" }
   ],
+  "workOrderHistory": [
+    { "id": 1, "workOrderId": 5, "action": "CREATE", "fromStatus": null, "toStatus": "DRAFT", "reason": null, "userId": 2, "createdAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 2, "workOrderId": 5, "action": "SUBMIT", "fromStatus": "DRAFT", "toStatus": "WAITING_APPROVAL", "reason": null, "userId": 2, "createdAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 3, "workOrderId": 5, "action": "APPROVE", "fromStatus": "WAITING_APPROVAL", "toStatus": "APPROVED", "reason": null, "userId": 2, "createdAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 4, "workOrderId": 6, "action": "CREATE", "fromStatus": null, "toStatus": "DRAFT", "reason": null, "userId": 2, "createdAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 5, "workOrderId": 6, "action": "SUBMIT", "fromStatus": "DRAFT", "toStatus": "WAITING_APPROVAL", "reason": null, "userId": 2, "createdAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 6, "workOrderId": 6, "action": "APPROVE", "fromStatus": "WAITING_APPROVAL", "toStatus": "APPROVED", "reason": null, "userId": 2, "createdAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 7, "workOrderId": 7, "action": "CREATE", "fromStatus": null, "toStatus": "DRAFT", "reason": null, "userId": 2, "createdAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 8, "workOrderId": 7, "action": "SUBMIT", "fromStatus": "DRAFT", "toStatus": "WAITING_APPROVAL", "reason": null, "userId": 2, "createdAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 9, "workOrderId": 7, "action": "APPROVE", "fromStatus": "WAITING_APPROVAL", "toStatus": "APPROVED", "reason": null, "userId": 2, "createdAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 10, "workOrderId": 8, "action": "CREATE", "fromStatus": null, "toStatus": "DRAFT", "reason": null, "userId": 2, "createdAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 11, "workOrderId": 8, "action": "SUBMIT", "fromStatus": "DRAFT", "toStatus": "WAITING_APPROVAL", "reason": null, "userId": 2, "createdAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 12, "workOrderId": 9, "action": "CREATE", "fromStatus": null, "toStatus": "DRAFT", "reason": null, "userId": 2, "createdAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 13, "workOrderId": 9, "action": "SUBMIT", "fromStatus": "DRAFT", "toStatus": "WAITING_APPROVAL", "reason": null, "userId": 2, "createdAt": "2026-11-16T01:00:00.000Z" },
+    { "id": 14, "workOrderId": 10, "action": "CREATE", "fromStatus": null, "toStatus": "DRAFT", "reason": null, "userId": 2, "createdAt": "2026-11-16T01:00:00.000Z" }
+  ],
+  "monthlyPlans": [],
   "shiftSessions": [],
   "cycles": [],
   "stateEvents": [],

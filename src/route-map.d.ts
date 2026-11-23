@@ -143,11 +143,32 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
+    '/plans/upload': RouteRecordInfo<
+      '/plans/upload',
+      '/plans/upload',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
     '/playground': RouteRecordInfo<
       '/playground',
       '/playground',
       Record<never, never>,
       Record<never, never>,
+      | never
+    >,
+    '/work-orders/': RouteRecordInfo<
+      '/work-orders/',
+      '/work-orders',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    '/work-orders/[id]': RouteRecordInfo<
+      '/work-orders/[id]',
+      '/work-orders/:id',
+      { id: ParamValue<true> },
+      { id: ParamValue<false> },
       | never
     >,
   }
@@ -291,6 +312,14 @@ declare module 'vue-router/auto-routes' {
       pathParamNames:
         | never
     }
+    'src/pages/plans/upload.vue': {
+      routes:
+        | '/plans/upload'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
     'src/pages/playground.vue': {
       routes:
         | '/playground'
@@ -298,6 +327,22 @@ declare module 'vue-router/auto-routes' {
         | never
       pathParamNames:
         | never
+    }
+    'src/pages/work-orders/index.vue': {
+      routes:
+        | '/work-orders/'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/work-orders/[id].vue': {
+      routes:
+        | '/work-orders/[id]'
+      views:
+        | never
+      pathParamNames:
+        | 'id'
     }
   }
 

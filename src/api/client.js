@@ -63,7 +63,9 @@ client.interceptors.request.use((config) => {
   return config
 })
 
-const SESSION_ENDED = ['UNAUTHENTICATED', 'TOKEN_INVALID']
+// TOKEN_EXPIRED dan USER_INACTIVE dikirim BE sungguhan (akun dinonaktifkan
+// admin saat masih login); API tiruan hanya mengirim dua kode pertama
+const SESSION_ENDED = ['UNAUTHENTICATED', 'TOKEN_INVALID', 'TOKEN_EXPIRED', 'USER_INACTIVE']
 
 client.interceptors.response.use(
   response => response,

@@ -88,6 +88,19 @@ Repo ini mengikuti brief yang **diperbarui 8 Oktober 2026** (kontrak API, realti
 51. **`FormErrorSummary` dihapus.** Error yang tidak bisa ditempelkan ke field kini tampil sebagai toast, sesuai brief.
 52. **Berkas API tambahan di luar struktur brief**: `api/workOrders.js` (daftar WO untuk start shift), `api/reports.js` (laporan Analytics), dan `api/lookups.js` (pilihan dropdown). Halaman tetap tidak memanggil Axios langsung.
 
+## P06: work order dan Playground (15 Nov 2026)
+
+53. **Kontrak P06 ditetapkan BE** (`bootcamp-backend`, branch `p6-work-order-playground`): aksi WO, rencana bulanan, sesi shift, dan `/production`. Mock mengikutinya persis, termasuk teks error per baris rencana. Lihat `KONTRAK-API.md` bagian 4, 5, 5a, dan 7.
+54. **BE tetap mengirim objek bersarang** (`machine.code`, `item.partNumber`) dan `planQty`. Nama datar yang dipakai materi P06 (`machineCode`, `partNumber`, `plannedQty`, `plannedCtSec`) dibuat `toWorkOrder()` di `api/workOrders.js`, sehingga `/contoh/antrean` (yang membaca `row.machine.code`) tetap jalan.
+55. **Tabel transisi WO di mock tidak membaca `config/workOrder.js`.** Server yang menentukan; bila FE menambah aksi `reopen` hanya di `WO_ACTIONS` (latihan "Coba ubah" P06), mock tetap menolaknya seperti BE.
+56. **Keadaan mesin memakai `config/machineStatus.js` yang sudah ada**, bukan `config/machineState.js` dari materi. Labelnya berbeda (Berjalan/Berhenti/Istirahat/Setup vs Produksi/Abnormality/Break/Dandori); satu tabel cukup. Ganti labelnya di sana bila tim memilih istilah materi.
+57. **Playground memakai `useSocket('/production', { onConnect })`**, bukan `getSocket` + `connect()`/`disconnect()` seperti materi. `join` dikirim di `onConnect` (setiap tersambung), dan listener dilepas `useSocket` saat halaman ditutup.
+58. **Auto-shoot melewatkan Shoot selama koneksi putus** (`canShoot`), sama dengan tombol yang nonaktif. Tanpa ini, Socket.IO menampung emit lalu mengirim semuanya sekaligus saat tersambung. Antrean sebenarnya dikerjakan P07.
+59. **`ENABLED_IN.startShift`** ditambahkan ke matriks tombol (materi hanya menuliskannya di tabel), agar tombol Start shift juga membaca matriks.
+60. **Baris WO diganti dengan `rows.map(...)`**, bukan `Object.assign(wo, data.data)` seperti materi, mengikuti aturan "jangan mengubah data asli" (KONVENSI 4.4). Hasilnya sama: badge berubah tanpa memuat ulang tabel.
+61. **`multer` (dev) untuk unggahan di mock** dan `MOCK_PORT` agar mock bisa berjalan berdampingan dengan BE lokal di port 3000.
+62. **Data mock P06**: mesin membawa `itemIds` (seperti BE P5); WO punya `shiftId`, `plannedCtSec`, `plannedDandoriMin`, `statusReason`, `createdAt`, `updatedAt`; WO 5–10 dan riwayatnya sama persis dengan seeder BE `20261116000001-p6-work-orders.cjs` (PROD-20261123-0001..0005 dan PROD-20261124-0001): tiga APPROVED di mesin Operator (dua di MC-01 untuk uji `MACHINE_BUSY`; `PROD-20261123-0001` ber-CT 3 detik untuk demo auto-shoot), dua WAITING_APPROVAL, satu DRAFT; koleksi `workOrderHistory` dan `monthlyPlans`. Berkas rencana contoh di `docs/contoh/` disalin dari repo BE (`npm run contoh:rencana` di sana), agar mock dan BE memberi hasil pratinjau yang sama.
+
 ## Paket yang sengaja ditahan (pembaruan 25 Okt 2026)
 
 | Paket | Terpasang | Terbaru | Alasan ditahan |

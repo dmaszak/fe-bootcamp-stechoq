@@ -14,6 +14,12 @@ describe('filterMenu', () => {
     expect(labels(menu)).not.toContain('Analitik')
   })
 
+  it('Rencana bulanan hanya untuk pemegang workorder:write', () => {
+    expect(labels(filterMenu(canFor('Supervisor')))).toEqual(expect.arrayContaining(['Work order', 'Rencana bulanan']))
+    expect(labels(filterMenu(canFor('Operator')))).toContain('Work order')
+    expect(labels(filterMenu(canFor('Operator')))).not.toContain('Rencana bulanan')
+  })
+
   it('Display hanya melihat menu tanpa izin dan Andon', () => {
     const menu = filterMenu(canFor('Display'))
     expect(labels(menu)).toEqual(['Beranda', 'Andon', 'Contoh'])

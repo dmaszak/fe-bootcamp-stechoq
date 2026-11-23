@@ -1,7 +1,7 @@
 /*
  * Namespace Socket.IO /production tiruan (Modul Ajar Backend P6–P7).
  *
- *   join  { shiftSessionId }                                → { ok: true }
+ *   join  { shiftSessionId }                                → { ok: true, output, state, since }
  *   shoot { messageId, shiftSessionId, occurredAt }         → { ok: true, output }
  *   state { messageId, shiftSessionId, event, occurredAt,
  *           abnormalityId?, productionSetupId? }            → { ok: true, state, since, duplicate? }
@@ -57,7 +57,9 @@ const stateSchema = z.object({
 
 const fail = (code, message) => ({ ok: false, error: { code, message } })
 
-module.exports = function setupProduction({ io, db, auth, andon, connectedMachines, dropAckRate }) {
+// workOrders: { present(wo), transition(wo, toStatus, action, userId) } dari server.cjs,
+// karena start dan finish shift juga memindahkan status work order
+module.exports = function setupProduction({ io, db, auth, andon, connectedMachines, dropAckRate, workOrders }) {
   const nsp = io.of('/production')
 
   const machineById = id => db.get('machines').find({ id }).value()
@@ -78,33 +80,56 @@ module.exports = function setupProduction({ io, db, auth, andon, connectedMachin
     }
 
     const now = new Date().toISOString()
-    // Keadaan awal RUNNING (asumsi): Shoot langsung bisa dikirim setelah start shift
+    // Keadaan awal RUNNING: Shoot langsung bisa dikirim setelah start shift
     const session = {
       id: nextId('shiftSessions'),
       workOrderId: workOrder.id,
       machineId: workOrder.machineId,
-      userId,
+      operatorId: userId,
       startedAt: now,
       finishedAt: null,
       state: 'RUNNING',
       stateSince: now
     }
     db.get('shiftSessions').push(session).write()
+    // Work order APPROVED → IN_PROGRESS
+    workOrders.transition(workOrder, 'IN_PROGRESS', 'START', userId)
     andon.emitChange(machineById(session.machineId).code, { type: 'state', state: session.state, since: session.stateSince })
     return { session: publicSession(session) }
   }
 
-  function finishSession(session) {
+  // finishWorkOrder: false dipakai saat WO dibatalkan (status WO diatur pemanggil)
+  function finishSession(session, { userId = null, finishWorkOrder = true } = {}) {
     const now = new Date().toISOString()
     const finished = db.get('shiftSessions').find({ id: session.id })
       .assign({ finishedAt: now, state: 'IDLE', stateSince: now })
       .write()
+    if (finishWorkOrder) {
+      const workOrder = db.get('workOrders').find({ id: session.workOrderId }).value()
+      // Work order IN_PROGRESS → FINISHED
+      if (workOrder?.status === 'IN_PROGRESS') workOrders.transition(workOrder, 'FINISHED', 'FINISH', userId)
+    }
     andon.emitChange(machineById(session.machineId).code, { type: 'state', state: 'IDLE', since: now })
     return publicSession(finished)
   }
 
-  function publicSession({ id, workOrderId, machineId, startedAt, finishedAt }) {
-    return { id, workOrderId, machineId, startedAt, finishedAt }
+  const outputOf = shiftSessionId => db.get('cycles').filter({ shiftSessionId }).size().value()
+
+  // Bentuk sesi sesuai kontrak: output dihitung server, WO ikut dikirim
+  function publicSession({ id, workOrderId, machineId, operatorId, startedAt, finishedAt, state, stateSince }) {
+    const workOrder = db.get('workOrders').find({ id: workOrderId }).value()
+    return {
+      id,
+      workOrderId,
+      machineId,
+      operatorId: operatorId ?? null,
+      startedAt,
+      finishedAt,
+      state,
+      stateSince,
+      output: outputOf(id),
+      workOrder: workOrder ? workOrders.present(workOrder) : null
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -259,7 +284,8 @@ module.exports = function setupProduction({ io, db, auth, andon, connectedMachin
       socket.join(`session:${session.id}`)
       socket.data.machineCode = machineById(session.machineId).code
       refreshConnection(socket.data.machineCode)
-      reply(ack)({ ok: true })
+      // Angka dan keadaan terkini, agar Playground yang tersambung ulang langsung benar
+      reply(ack)({ ok: true, output: outputOf(session.id), state: session.state, since: session.stateSince })
     })
 
     for (const [event, processor] of [['shoot', processShoot], ['state', processState]]) {
@@ -290,16 +316,20 @@ module.exports = function setupProduction({ io, db, auth, andon, connectedMachin
 
   function startAutoShoot(machineCode) {
     const machine = db.get('machines').find({ code: machineCode }).value()
-    const workOrder = machine && db.get('workOrders').find({ machineId: machine.id, status: 'APPROVED' }).value()
-    if (!workOrder) {
-      console.log(`[simulator] tidak ada work order APPROVED untuk ${machineCode}`)
+    const openSession = () => machine && db.get('shiftSessions').find({ machineId: machine.id, finishedAt: null }).value()
+    // Sesi terbuka dari jalankan sebelumnya dipakai lagi; bila tidak ada, butuh WO APPROVED
+    const approved = () => machine && db.get('workOrders').find({ machineId: machine.id, status: 'APPROVED' }).value()
+    if (!openSession() && !approved()) {
+      console.log(`[simulator] tidak ada sesi terbuka atau work order APPROVED untuk ${machineCode}`)
       return
     }
 
-    const currentSession = () => (
-      db.get('shiftSessions').find({ machineId: machine.id, finishedAt: null }).value()
-      ?? startSession(workOrder, null).session
-    )
+    const currentSession = () => {
+      const open = openSession()
+      if (open) return open
+      const workOrder = approved()
+      return workOrder ? startSession(workOrder, null).session : null
+    }
     const random = (min, max) => min + Math.random() * (max - min)
     const send = (processor, payload) => processor({ messageId: crypto.randomUUID(), occurredAt: new Date().toISOString(), ...payload }, null)
 
@@ -308,7 +338,12 @@ module.exports = function setupProduction({ io, db, auth, andon, connectedMachin
     console.log(`[simulator] ${machineCode}: Shoot tiap 3–5 detik, sesekali abnormality`)
 
     function tick() {
-      const session = db.get('shiftSessions').find({ id: currentSession().id }).value()
+      const current = currentSession()
+      if (!current) {
+        console.log(`[simulator] ${machineCode} berhenti: work order APPROVED habis`)
+        return
+      }
+      const session = db.get('shiftSessions').find({ id: current.id }).value()
 
       if (session.state === 'RUNNING' && Math.random() < 0.05) {
         const abnormalities = db.get('abnormalities').filter({ isActive: true }).value()
@@ -323,5 +358,5 @@ module.exports = function setupProduction({ io, db, auth, andon, connectedMachin
     tick()
   }
 
-  return { startSession, finishSession, startAutoShoot }
+  return { startSession, finishSession, publicSession, startAutoShoot }
 }

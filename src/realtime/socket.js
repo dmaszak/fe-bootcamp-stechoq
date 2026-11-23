@@ -14,7 +14,7 @@ const sockets = new Map() // namespace → socket
 const users = new Map() // namespace → jumlah komponen yang sedang memakai
 
 // Pesan connect_error dari middleware BE yang berarti token harus diganti
-const SESSION_ENDED = ['UNAUTHENTICATED', 'TOKEN_INVALID']
+const SESSION_ENDED = ['UNAUTHENTICATED', 'TOKEN_INVALID', 'TOKEN_EXPIRED', 'USER_INACTIVE']
 
 function createSocket(namespace) {
   const socket = io(`${API_URL}${namespace}`, {

@@ -8,6 +8,8 @@
 export const menuItems = [
   { label: 'Beranda', icon: 'i-lucide-house', to: '/' },
   { label: 'Operator Playground', icon: 'i-lucide-hand', to: '/playground', permission: 'production:operate' },
+  { label: 'Work order', icon: 'i-lucide-clipboard-list', to: '/work-orders', permission: 'workorder:read' },
+  { label: 'Rencana bulanan', icon: 'i-lucide-calendar-range', to: '/plans/upload', permission: 'workorder:write' },
   { label: 'Andon', icon: 'i-lucide-monitor', to: '/andon', permission: 'andon:read' },
   { label: 'Analitik', icon: 'i-lucide-chart-column', to: '/analytics', permission: 'analytics:read' },
   {

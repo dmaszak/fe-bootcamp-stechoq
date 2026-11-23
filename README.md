@@ -59,6 +59,7 @@ Variabel lingkungan ditulis sebelum perintah, misalnya `MOCK_TOKEN_TTL=60 pnpm m
 | `MOCK_DROP_ACK` | `0` | Peluang ack `/production` sengaja tidak dikirim setelah data tersimpan. Isi `0.2` untuk menguji kirim ulang tanpa data ganda |
 | `MOCK_AUTO_SHOOT` | mati | Isi `1` untuk menjalankan simulator otomatis MC-03 (Shoot tiap 3–5 detik, sesekali abnormality) |
 | `MOCK_DELAY` | `300` | Jeda buatan setiap permintaan REST (milidetik), agar keadaan memuat terlihat |
+| `MOCK_PORT` | `3000` | Port lain bila port 3000 sedang dipakai BE lokal (sesuaikan `VITE_API_URL`) |
 
 ## Halaman contoh
 
@@ -67,7 +68,10 @@ Variabel lingkungan ditulis sebelum perintah, misalnya `MOCK_TOKEN_TTL=60 pnpm m
 | `/login` | UForm + Zod, error dari API, kembali ke `?redirect=` | publik | P05 |
 | `/masterdata/shifts` | **CRUD acuan**: daftar, cari, filter, paginasi, tambah/ubah, nonaktifkan, error 400/409 per field | `masterdata:read` | P05–P06 |
 | `/contoh/antrean` | Start shift (REST), Shoot dan abnormality lewat Socket.IO dengan antrean `localStorage` | `production:operate` | P06–P07 |
-| `/playground` | Placeholder layout kiosk untuk operator | `production:operate` | P07 |
+| `/plans/upload` | Unggah rencana bulanan dua langkah: pratinjau per baris, simpan terkunci bila ada baris bermasalah | `workorder:write` | P06 |
+| `/work-orders` | Daftar WO, badge status, aksi sesuai status dan izin, `ReasonModal` untuk tolak/batal, bentuk WO dari rencana | `workorder:read` | P06 |
+| `/work-orders/1` | Detail WO dan riwayat status | `workorder:read` | P06 |
+| `/playground` | Operator Playground di layout kiosk: pilih WO, start shift, `join`, Shoot (ack), auto-shoot, finish shift | `production:operate` | P06–P07 |
 | `/andon/MC-01` | Keadaan penuh + perubahan realtime (`/andon`) di layout kiosk; `?debug=1` menampilkan latensi | `andon:read` | P09 |
 | `/contoh/grafik` | Galeri `ChartBase`: produktivitas, Pareto, downtime, Planning | login | P09–P10 |
 | `/analytics` | Filter bersama tersinkron URL, laporan produktivitas, KpiCard, ekspor xlsx | `analytics:read` | P10 |
@@ -111,7 +115,8 @@ src/
     auth.js           login, me
     shifts.js         endpoint shift: ACUAN untuk 7 masterdata lainnya
     shiftSessions.js  start shift, finish shift, lapor NG
-    workOrders.js     daftar work order
+    workOrders.js     work order + aksi status; toWorkOrder meratakan bentuk BE
+    monthlyPlans.js   pratinjau dan simpan rencana bulanan (FormData)
     reports.js        laporan Analytics
     lookups.js        pilihan dropdown
   realtime/
@@ -124,6 +129,7 @@ src/
     DateRangeFilter.vue  pemilih rentang tanggal dengan preset, maksimal 92 hari
     ConnectionBadge.vue  penanda koneksi socket dan jumlah antrean
     UserMenu.vue      menu pengguna (tema, keluar)
+    ReasonModal.vue   modal alasan wajib (tolak dan batalkan WO)
   composables/
     useCrudList.js    daftar + paginasi + pencarian, tersinkron ke URL
     useEventQueue.js  antrean event Playground yang belum di-ack
@@ -133,6 +139,8 @@ src/
     menu.js           menu sidebar dan izin yang dibutuhkan
     permissions.js    peta peran → izin (cadangan bila /auth/me tidak mengirim izin)
     machineStatus.js  keadaan mesin → label, warna, ikon
+    machineActions.js matriks tombol Playground per keadaan mesin (isEnabled)
+    workOrder.js      status WO, aksi yang sah per status dan izin (availableActions)
   layouts/
     default.vue       sidebar + konten; menu difilter per izin
     kiosk.vue         layar penuh untuk Playground dan Andon
@@ -153,12 +161,15 @@ mock/
   db.json             data awal API tiruan
   server.cjs          REST /api/v1 (json-server) + Socket.IO di port 3000
   production.cjs      namespace /production: join, shoot, state
+  monthlyPlans.cjs    membaca dan memvalidasi berkas rencana bulanan (.xlsx)
   andon.cjs           namespace /andon: andon:subscribe, andon:change, alert:line
 tests/                tes unit Vitest untuk utils, error, antrean, dan store
 docs/
   KONVENSI.md         penamaan, struktur, commit, merge request
   KONTRAK-API.md      kontrak yang dipakai mock, dengan tanda asumsi
   KEPUTUSAN.md        keputusan saat membangun repo ini
+  CATATAN-P06.md      untuk pemateri: kode PDF P06 → kode di starter ini
+  contoh/             berkas rencana bulanan contoh (bersih dan bermasalah), salinan dari repo BE
   referensi-template/ komponen template asli sebagai bahan acuan
 ```
 

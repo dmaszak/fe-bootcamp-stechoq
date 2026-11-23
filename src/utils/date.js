@@ -74,3 +74,20 @@ export function productionDate(startedAtUtc) {
 export function hourLabel(hourStartUtc) {
   return formatWib(hourStartUtc, 'HH:mm')
 }
+
+/**
+ * Tanggal produksi 'yyyy-MM-dd' (sudah tanggal dinding WIB dari BE) untuk tampilan.
+ * Tidak dikonversi zona waktu karena nilainya memang bukan waktu UTC.
+ * Contoh: formatDateOnly('2026-12-01') → '01 Des 2026'
+ */
+export function formatDateOnly(date, pattern = 'dd MMM yyyy') {
+  if (!date) return '-'
+  const [year, month, day] = String(date).slice(0, 10).split('-').map(Number)
+  if (!year || !month || !day) return String(date)
+  return format(new Date(year, month - 1, day), pattern, { locale: id })
+}
+
+/** Tanggal hari ini dalam WIB ('yyyy-MM-dd'), apa pun zona waktu komputer pengguna. */
+export function todayWib() {
+  return formatWib(new Date(), 'yyyy-MM-dd')
+}
