@@ -17,9 +17,11 @@ const props = defineProps({
   size: { type: String, default: 'md' }
 })
 
+// "Terputus · 3 belum terkirim": operator tahu tekanannya aman dan akan
+// terkirim, jadi tidak perlu menekan ulang
 const label = computed(() => {
   const status = props.connected ? 'Terhubung' : 'Terputus'
-  return props.pendingCount === null ? status : `${status} · Antrean ${props.pendingCount}`
+  return props.pendingCount > 0 ? `${status} · ${props.pendingCount} belum terkirim` : status
 })
 
 // Terhubung tetapi masih ada antrean = sedang mengejar ketertinggalan

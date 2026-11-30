@@ -95,11 +95,21 @@ Repo ini mengikuti brief yang **diperbarui 8 Oktober 2026** (kontrak API, realti
 55. **Tabel transisi WO di mock tidak membaca `config/workOrder.js`.** Server yang menentukan; bila FE menambah aksi `reopen` hanya di `WO_ACTIONS` (latihan "Coba ubah" P06), mock tetap menolaknya seperti BE.
 56. **Keadaan mesin memakai `config/machineStatus.js` yang sudah ada**, bukan `config/machineState.js` dari materi. Labelnya berbeda (Berjalan/Berhenti/Istirahat/Setup vs Produksi/Abnormality/Break/Dandori); satu tabel cukup. Ganti labelnya di sana bila tim memilih istilah materi.
 57. **Playground memakai `useSocket('/production', { onConnect })`**, bukan `getSocket` + `connect()`/`disconnect()` seperti materi. `join` dikirim di `onConnect` (setiap tersambung), dan listener dilepas `useSocket` saat halaman ditutup.
-58. **Auto-shoot melewatkan Shoot selama koneksi putus** (`canShoot`), sama dengan tombol yang nonaktif. Tanpa ini, Socket.IO menampung emit lalu mengirim semuanya sekaligus saat tersambung. Antrean sebenarnya dikerjakan P07.
+58. ~~**Auto-shoot melewatkan Shoot selama koneksi putus**~~ Diganti P07: Shoot (tombol dan auto-shoot) masuk antrean `localStorage` dan terkirim setelah tersambung; tombol Shoot hanya dibatasi keadaan mesin, bukan koneksi.
 59. **`ENABLED_IN.startShift`** ditambahkan ke matriks tombol (materi hanya menuliskannya di tabel), agar tombol Start shift juga membaca matriks.
 60. **Baris WO diganti dengan `rows.map(...)`**, bukan `Object.assign(wo, data.data)` seperti materi, mengikuti aturan "jangan mengubah data asli" (KONVENSI 4.4). Hasilnya sama: badge berubah tanpa memuat ulang tabel.
 61. **`multer` (dev) untuk unggahan di mock** dan `MOCK_PORT` agar mock bisa berjalan berdampingan dengan BE lokal di port 3000.
 62. **Data mock P06**: mesin membawa `itemIds` (seperti BE P5); WO punya `shiftId`, `plannedCtSec`, `plannedDandoriMin`, `statusReason`, `createdAt`, `updatedAt`; WO 5–10 dan riwayatnya sama persis dengan seeder BE `20261116000001-p6-work-orders.cjs` (PROD-20261123-0001..0005 dan PROD-20261124-0001): tiga APPROVED di mesin Operator (dua di MC-01 untuk uji `MACHINE_BUSY`; `PROD-20261123-0001` ber-CT 3 detik untuk demo auto-shoot), dua WAITING_APPROVAL, satu DRAFT; koleksi `workOrderHistory` dan `monthlyPlans`. Berkas rencana contoh di `docs/contoh/` disalin dari repo BE (`npm run contoh:rencana` di sana), agar mock dan BE memberi hasil pratinjau yang sama.
+
+## P07: Playground lanjutan (30 Nov 2026)
+
+63. **`shown` dihitung, bukan disalin.** Materi menyimpan `shown` sebagai ref dan menyamakannya dengan `confirmed` saat antrean kosong. Starter menghitungnya: `shown = projectState(confirmed, isi antrean)` (`config/machineActions.js`). Event `state` yang ditolak keluar dari antrean, jadi layar kembali sendiri ke keadaan terkonfirmasi; setelah muat ulang, event `state` yang masih tertunda tetap terlihat di tombol.
+64. **`createQueue` tetap versi starter** (`composables/useEventQueue.js`), bukan `eventQueue.js` materi. Perilakunya sama (simpan dulu, satu per satu, hanya timeout yang dikirim ulang, jeda 1–30 detik). Perubahan P07: jumlah antrean diperbarui SEBELUM `onAck`/`onReject` dipanggil, isi antrean diekspos (`pendingItems`), dan `onJoin`/`onJoinError` meneruskan ack `join` ke halaman.
+65. **Sesi berjalan disimpan sebagai snapshot** (`andon.session`: sesi + output, NG, totals, keadaan). Halaman langsung tampil dari snapshot walau BE tidak dapat dihubungi, lalu `GET /shift-sessions/:id` memastikan sesi masih terbuka, dan ack `join` mengisi angka terkini. Sesi terbuka di mesin Operator (misalnya dari tablet lain, atau setelah `MACHINE_BUSY`) bisa dilanjutkan dari layar pilih WO.
+66. **Ack `shoot` duplicate tidak memundurkan output** (`Math.max`), karena ack kiriman ulang membawa output saat pertama tersimpan, yang bisa lebih kecil dari angka yang sudah diterima lewat `join`.
+67. **Setelah `INVALID_TRANSITION`, Playground mengirim `join` lagi** untuk mengambil keadaan server terkini (misalnya keadaan diubah dari Postman atau tablet lain), bukan hanya kembali ke keadaan terkonfirmasi lama.
+68. **Change part** ditampilkan nonaktif dengan label "belum tersedia" sampai BE tim memutuskan event-nya.
+69. **Mock mengikuti BE P7**: Shoot terlambat diterima bila jatuh di segmen RUNNING, `LATE_EVENT` hanya untuk event `state`, `INVALID_TRANSITION` membawa `details`, ack `join` dan sesi membawa `ng` dan `totals`, input NG membalas `ngTotal` dan `details.maxQty`.
 
 ## Paket yang sengaja ditahan (pembaruan 25 Okt 2026)
 

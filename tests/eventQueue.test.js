@@ -170,4 +170,52 @@ describe('createQueue', () => {
     expect(onAck).toHaveBeenLastCalledWith('shoot', { ok: true, output: 5 }, expect.anything())
     expect(storage.getItem('andon.queue.7')).toBe(null)
   })
+
+  it('dua kali timeout lalu berhasil: jeda 1 s lalu 2 s, messageId tetap, tidak tersimpan ganda', async () => {
+    vi.useFakeTimers()
+    const server = fakeServer()
+    // Dua ack pertama hilang, termasuk ack kiriman ulang
+    let lostAcks = 2
+    const send = vi.fn(async (event, payload) => {
+      const res = await server.send(event, payload)
+      if (lostAcks-- > 0) throw new Error('operation has timed out')
+      return res
+    })
+    let counter = 0
+    const queue = createQueue({ storage: fakeStorage(), key: 'andon.queue.9', shiftSessionId: 9, send, newId: () => `m-${++counter}` })
+
+    queue.push('shoot')
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(queue.pendingCount).toBe(1)
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(send).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect(queue.pendingCount).toBe(0)
+    expect(send.mock.calls.map(([, payload]) => payload.messageId)).toEqual(['m-1', 'm-1', 'm-1'])
+    expect(server.stored).toHaveLength(1)
+  })
+
+  it('saat onAck dan onReject dipanggil, pendingCount dan items sudah tanpa event itu', async () => {
+    const seen = []
+    const server = fakeServer()
+    server.connected = false
+    const queue = createQueue({
+      storage: fakeStorage(),
+      key: 'andon.queue.8',
+      shiftSessionId: 8,
+      send: server.send,
+      isConnected: () => server.connected,
+      onAck: event => seen.push([event, queue.pendingCount, queue.items.length]),
+      onReject: event => seen.push([event, queue.pendingCount, queue.items.length])
+    })
+    queue.push('shoot')
+    queue.push('state', { event: 'ABNORMALITY_END' })
+    server.connected = true
+    queue.retryNow()
+    await vi.waitFor(() => expect(seen).toHaveLength(2))
+
+    expect(seen).toEqual([['shoot', 1, 1], ['state', 0, 0]])
+  })
 })

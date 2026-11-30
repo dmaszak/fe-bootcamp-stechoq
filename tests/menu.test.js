@@ -9,7 +9,9 @@ describe('filterMenu', () => {
   it('Operator melihat Playground dan shift, tanpa Andon dan Analitik', () => {
     const menu = filterMenu(canFor('Operator'))
     expect(labels(menu)).toContain('Operator Playground')
-    expect(labels(menu)).toContain('Masterdata')
+    const masterdata = menu.find(item => item.label === 'Masterdata')
+    expect(masterdata).toBeDefined()
+    expect(labels(masterdata.children)).not.toContain('User')
     expect(labels(menu)).not.toContain('Andon')
     expect(labels(menu)).not.toContain('Analitik')
   })
@@ -28,7 +30,17 @@ describe('filterMenu', () => {
 
   it('Admin melihat masterdata beserta submenunya', () => {
     const masterdata = filterMenu(canFor('Admin')).find(item => item.label === 'Masterdata')
-    expect(labels(masterdata.children)).toEqual(['Shift', 'Mesin', 'Item', 'Abnormality', 'Setup produksi', 'Defect', 'Pengguna', 'Peran'])
+    expect(labels(masterdata.children)).toEqual([
+      'Role',
+      'User',
+      'Shift',
+      'Mesin',
+      'Item',
+      'Abnormality',
+      'Setup Produksi',
+      'Defect'
+    ])
+    expect(filterMenu(canFor('Admin')).filter(item => item.to === '/work-orders')).toHaveLength(1)
   })
 
   it('tidak menyertakan permission dan tidak mengubah menu asli', () => {

@@ -9,7 +9,10 @@
  * - Operator hanya menerima WO mesinnya karena BE yang menyaring; FE tidak
  *   boleh menyaring sendiri dengan machineId
  */
-import { computed, ref } from 'vue'
+import { computed, reactive, ref, useTemplateRef } from 'vue'
+import { z } from 'zod'
+import { listOptions } from '../../api/lookups'
+import { setFormErrors } from '../../utils/formErrors'
 import * as workOrdersApi from '../../api/workOrders'
 import { ALL, useCrudList } from '../../composables/useCrudList'
 import { useAuthStore } from '../../stores/auth'
@@ -17,7 +20,6 @@ import { WO_STATUS, availableActions, getWoStatus } from '../../config/workOrder
 import { formatDateOnly, todayWib } from '../../utils/date'
 import { formatNumber } from '../../utils/format'
 import ReasonModal from '../../components/ReasonModal.vue'
-import MonthlyPlanUpload from '../../components/MonthlyPlanUpload.vue'
 
 definePage({ meta: { permission: 'workorder:read' } })
 
@@ -42,8 +44,8 @@ const columns = [
   { accessorKey: 'number', header: 'Nomor' },
   { accessorKey: 'productionDate', header: 'Tanggal' },
   { accessorKey: 'shiftName', header: 'Shift' },
-  { accessorKey: 'machineName', header: 'Mesin' },
-  { accessorKey: 'partName', header: 'Part' },
+  { accessorKey: 'machineCode', header: 'Mesin' },
+  { accessorKey: 'partNumber', header: 'Part' },
   { accessorKey: 'plannedQty', header: 'Rencana' },
   { accessorKey: 'status', header: 'Status' },
   { id: 'actions', header: '' }
@@ -86,26 +88,77 @@ async function runAction(wo, action, reason) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Unggah rencana bulanan (.xlsx) dan bentuk WO harian (workorder:write)
+// 3. Bentuk WO harian dari rencana bulanan (workorder:write)
 // ---------------------------------------------------------------------------
 
-const uploadOpen = ref(false)
-const lastUploadedPlan = ref(null) // { month, rowCount } untuk memudahkan lanjut bentuk WO
+const createOpen = ref(false)
+const savingDraft = ref(false)
+const draftForm = useTemplateRef('draftForm')
+const machines = ref([])
+const items = ref([])
+const shifts = ref([])
+const draft = reactive({})
+const draftSchema = z.object({
+  productionDate: z.iso.date('Tanggal produksi wajib diisi'),
+  shiftId: z.number({ error: 'Pilih shift' }).int(),
+  machineId: z.number({ error: 'Pilih mesin' }).int(),
+  itemId: z.number({ error: 'Pilih part' }).int(),
+  planQty: z.number({ error: 'Isi jumlah rencana' }).int().positive()
+})
+const machineItems = computed(() => {
+  const machine = machines.value.find(option => option.value === draft.machineId)
+  return items.value.filter(option => machine?.row.itemIds?.includes(option.value))
+})
+const loadingOptions = ref(false)
+const optionsError = ref(null)
 
-function onPlanCommitted(result) {
-  uploadOpen.value = false
-  lastUploadedPlan.value = result
+async function openCreate() {
+  Object.assign(draft, {
+    productionDate: filters.productionDate || todayWib(),
+    shiftId: undefined,
+    machineId: undefined,
+    itemId: undefined,
+    planQty: 1
+  })
+  createOpen.value = true
+  loadingOptions.value = true
+  optionsError.value = null
+  try {
+    const [machineOptions, itemOptions, shiftOptions] = await Promise.all([
+      listOptions('/machines', row => `${row.code} · ${row.name}`),
+      listOptions('/items', row => `${row.partNumber} · ${row.partName}`),
+      listOptions('/shifts', row => row.name)
+    ])
+    machines.value = machineOptions
+    items.value = itemOptions
+    shifts.value = shiftOptions
+  } catch (err) {
+    optionsError.value = err.message
+  } finally {
+    loadingOptions.value = false
+  }
+}
+
+async function createDraft(event) {
+  savingDraft.value = true
+  try {
+    const created = await workOrdersApi.create(event.data)
+    createOpen.value = false
+    toast.add({ title: `${created.number} disimpan sebagai draft`, color: 'success' })
+    await reload()
+  } catch (err) {
+    if (!setFormErrors(draftForm.value, err)) toast.add({ title: 'Draft gagal dibuat', description: err.message, color: 'error' })
+  } finally {
+    savingDraft.value = false
+  }
 }
 
 const generateOpen = ref(false)
 const generateDate = ref('')
 const generating = ref(false)
 
-function openGenerate(defaultDate) {
-  const suggested = typeof defaultDate === 'string' && defaultDate
-    ? defaultDate
-    : (lastUploadedPlan.value ? `${lastUploadedPlan.value.month}-01` : '')
-  generateDate.value = suggested || filters.productionDate || todayWib()
+function openGenerate() {
+  generateDate.value = filters.productionDate || todayWib()
   generateOpen.value = true
 }
 
@@ -120,7 +173,6 @@ async function generate() {
       icon: 'i-lucide-check'
     })
     generateOpen.value = false
-    lastUploadedPlan.value = null
     // Tampilkan WO tanggal itu; bila filternya sudah sama, watcher tidak jalan, jadi muat ulang manual
     if (filters.productionDate === generateDate.value) reload()
     else filters.productionDate = generateDate.value
@@ -143,17 +195,16 @@ async function generate() {
         <template #right>
           <UButton
             v-if="auth.can('workorder:write')"
-            icon="i-lucide-upload"
-            label="Unggah rencana (.xlsx)"
-            color="neutral"
+            icon="i-lucide-plus"
+            label="Tambah draft"
             variant="outline"
-            @click="uploadOpen = true"
+            @click="openCreate"
           />
           <UButton
             v-if="auth.can('workorder:write')"
             icon="i-lucide-calendar-plus"
             label="Bentuk WO dari rencana"
-            @click="openGenerate()"
+            @click="openGenerate"
           />
         </template>
       </UDashboardNavbar>
@@ -163,7 +214,7 @@ async function generate() {
           <UInput
             v-model="search"
             icon="i-lucide-search"
-            placeholder="Cari nomor WO…"
+            placeholder="Cari nomor WO, mesin, atau part…"
             class="w-full sm:w-56"
           />
           <USelect v-model="filters.status" :items="statusOptions" class="w-52" />
@@ -186,20 +237,6 @@ async function generate() {
     </template>
 
     <template #body>
-      <UAlert
-        v-if="lastUploadedPlan"
-        color="success"
-        variant="subtle"
-        icon="i-lucide-file-check"
-        :title="`Rencana ${lastUploadedPlan.month} (${formatNumber(lastUploadedPlan.rowCount)} baris) tersimpan`"
-        description="Lanjutkan dengan membentuk WO Draft untuk tanggal yang diinginkan."
-        :actions="[
-          { label: `Bentuk WO (${lastUploadedPlan.month}-01)`, icon: 'i-lucide-calendar-plus', color: 'success', variant: 'outline', onClick: () => openGenerate(`${lastUploadedPlan.month}-01`) }
-        ]"
-        close
-        @update:open="value => { if (!value) lastUploadedPlan = null }"
-      />
-
       <UAlert
         v-if="error"
         color="error"
@@ -288,14 +325,63 @@ async function generate() {
     @confirm="reason => runAction(pending.wo, pending.action, reason)"
   />
 
-  <UModal
-    v-model:open="uploadOpen"
-    title="Unggah rencana bulanan (.xlsx)"
-    description="Pratinjau per baris sebelum menyimpan. Simpan semua terkunci bila ada baris bermasalah."
-    :ui="{ content: 'sm:max-w-5xl' }"
-  >
+  <UModal v-model:open="createOpen" title="Tambah draft work order">
     <template #body>
-      <MonthlyPlanUpload v-if="uploadOpen" @committed="onPlanCommitted" />
+      <UAlert
+        v-if="optionsError"
+        color="error"
+        title="Masterdata gagal dimuat"
+        :description="optionsError"
+      />
+      <UForm
+        v-else
+        ref="draftForm"
+        :state="draft"
+        :schema="draftSchema"
+        class="space-y-4"
+        @submit="createDraft"
+      >
+        <UFormField name="productionDate" label="Tanggal produksi" required>
+          <UInput v-model="draft.productionDate" type="date" class="w-full" />
+        </UFormField>
+        <UFormField name="shiftId" label="Shift" required>
+          <USelect
+            v-model="draft.shiftId"
+            :items="shifts"
+            value-key="value"
+            :loading="loadingOptions"
+            class="w-full"
+          />
+        </UFormField>
+        <UFormField name="machineId" label="Mesin" required>
+          <USelect
+            v-model="draft.machineId"
+            :items="machines"
+            value-key="value"
+            :loading="loadingOptions"
+            class="w-full"
+            @update:model-value="draft.itemId = undefined"
+          />
+        </UFormField>
+        <UFormField name="itemId" label="Part" required>
+          <USelect
+            v-model="draft.itemId"
+            :items="machineItems"
+            value-key="value"
+            :disabled="!draft.machineId"
+            class="w-full"
+          />
+        </UFormField>
+        <UFormField name="planQty" label="Jumlah rencana" required>
+          <UInputNumber v-model="draft.planQty" :min="1" class="w-full" />
+        </UFormField>
+        <UButton
+          type="submit"
+          label="Simpan sebagai draft"
+          :loading="savingDraft"
+          :disabled="loadingOptions"
+        />
+      </UForm>
     </template>
   </UModal>
 

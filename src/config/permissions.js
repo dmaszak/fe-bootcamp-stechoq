@@ -22,15 +22,18 @@ export const ROLE_PERMISSIONS = {
     'workorder:read',
     'workorder:write',
     'workorder:approve',
+    'workorder:read_all',
     'analytics:read',
     'andon:read' // asumsi: modul BE baru menyebut Display untuk andon:read
   ],
   Admin: [
     'masterdata:read',
     'masterdata:write',
+    'user:read',
     'workorder:read',
     'workorder:write',
     'workorder:approve',
+    'workorder:read_all',
     'analytics:read',
     'andon:read' // asumsi, sama seperti Supervisor
   ],

@@ -9,10 +9,11 @@ export const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:3000'
 
 // Satu instance Axios untuk seluruh aplikasi, supaya alamat server,
 // token, dan penanganan error cukup diatur di satu tempat.
-// Tanpa withCredentials: BE tidak memakai cookie, token dikirim lewat header.
+// Cookie httpOnly hanya dikirim ke endpoint autentikasi di BE.
 const client = axios.create({
   baseURL: `${API_URL}/api/v1`,
-  timeout: 15000
+  timeout: 15000,
+  withCredentials: true
 })
 
 // Router dipasang dari main.ts. Tidak diimpor langsung supaya berkas ini
@@ -63,23 +64,48 @@ client.interceptors.request.use((config) => {
   return config
 })
 
-// TOKEN_EXPIRED dan USER_INACTIVE dikirim BE sungguhan (akun dinonaktifkan
-// admin saat masih login); API tiruan hanya mengirim dua kode pertama
 const SESSION_ENDED = ['UNAUTHENTICATED', 'TOKEN_INVALID', 'TOKEN_EXPIRED', 'USER_INACTIVE']
+const sessionClient = axios.create(client.defaults)
+let refreshing = null
+
+// Semua request yang memakai token lama berbagi satu rotasi cookie.
+export async function refreshSession(expiredToken) {
+  const auth = useAuthStore()
+  if (!auth.token) return false
+  if (auth.token !== expiredToken) return true
+  if (!refreshing) {
+    refreshing = sessionClient.post('/auth/refresh')
+      .then((response) => {
+        if (auth.token !== expiredToken) return false
+        auth.setToken(unwrap(response).accessToken)
+        return true
+      })
+      .finally(() => { refreshing = null })
+  }
+  return refreshing
+}
 
 client.interceptors.response.use(
   response => response,
-  (error) => {
+  async (error) => {
     const apiError = normalizeError(error)
-
-    // 401 dari /auth/login (INVALID_CREDENTIALS) cukup ditampilkan di form.
-    // 401 lain berarti token habis: tidak ada refresh token, jadi login ulang.
-    if (apiError.status === 401 && SESSION_ENDED.includes(apiError.code)) {
-      handleExpiredSession()
+    const request = error.config
+    if (apiError.status === 401 && apiError.code === 'TOKEN_EXPIRED' && request && !request._retry) {
+      const expiredToken = request.headers.Authorization?.slice(7)
+      request._retry = true
+      try {
+        if (await refreshSession(expiredToken)) return client(request)
+      } catch (refreshError) {
+        if (!refreshError.response || refreshError.response.status >= 500) {
+          return Promise.reject(normalizeError(refreshError))
+        }
+      }
     }
 
-    // 403 sengaja tidak dialihkan: halaman yang menangkap error ini
-    // menampilkan toast "Anda tidak berhak melakukan aksi ini"
+    if (apiError.status === 401 && SESSION_ENDED.includes(apiError.code)) {
+      const sent = request?.headers?.Authorization
+      if (sent === `Bearer ${useAuthStore().token}`) handleExpiredSession()
+    }
     return Promise.reject(apiError)
   }
 )

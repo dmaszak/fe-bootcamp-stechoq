@@ -4,23 +4,8 @@ import * as authApi from '../api/auth'
 import { permissionsForRole } from '../config/permissions'
 import { disconnectAll } from '../realtime/socket'
 
-/*
- * Sesi pengguna, mengikuti Modul Ajar Backend P5: satu token JWT berumur
- * 8 jam, TANPA refresh token. Token habis = login ulang.
- *
- * Token disimpan di localStorage agar sesi bertahan saat halaman kiosk
- * (Playground, Andon) dimuat ulang. Risikonya: skrip jahat yang berhasil
- * berjalan di halaman (XSS) bisa membaca token ini. Mitigasinya:
- *   - jangan pernah memakai v-html dengan data dari pengguna atau API
- *     (interpolasi {{ }} biasa aman karena Vue meng-escape-nya)
- *   - jangan menaruh rahasia apa pun di bundel FE; semua yang ada di
- *     import.meta.env bisa dibaca siapa saja yang membuka aplikasi
- *   - umur token dibatasi BE (8 jam)
- *
- * Logout TIDAK menyentuh antrean Playground di localStorage, supaya event
- * yang belum terkirim tidak hilang saat token habis di tengah shift.
- */
-
+// Access token disimpan agar layar kiosk dapat dipulihkan setelah reload.
+// Logout mempertahankan antrean produksi yang belum terkirim.
 const TOKEN_KEY = 'andon.token'
 
 // Halaman awal setelah login, berbeda per peran
@@ -83,6 +68,7 @@ export const useAuthStore = defineStore('auth', () => {
     logoutReason.value = reason
     // Socket dibuka dengan token lama; tutup agar tidak tersambung atas nama pengguna lain
     disconnectAll()
+    if (!reason) return authApi.logout()
   }
 
   /**
@@ -116,6 +102,7 @@ export const useAuthStore = defineStore('auth', () => {
     homePath,
     can,
     login,
+    setToken,
     fetchMe,
     logout,
     restore

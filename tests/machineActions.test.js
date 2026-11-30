@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ENABLED_IN, isEnabled } from '../src/config/machineActions'
+import { ENABLED_IN, NEXT_STATE, isEnabled, projectState } from '../src/config/machineActions'
 
 describe('isEnabled', () => {
   it('Shoot hanya saat mesin produksi', () => {
@@ -32,5 +32,29 @@ describe('isEnabled', () => {
   it('semua keadaan di matriks dikenal BE', () => {
     const states = new Set(Object.values(ENABLED_IN).flat())
     expect([...states].every(state => ['IDLE', 'RUNNING', 'STOP', 'BREAK', 'SETUP'].includes(state))).toBe(true)
+  })
+})
+
+describe('projectState', () => {
+  const confirmed = { state: 'RUNNING', since: '2026-11-30T00:00:00Z' }
+  const stateItem = (event, occurredAt) => ({ event: 'state', payload: { event, occurredAt } })
+
+  it('tanpa antrean: sama dengan keadaan terkonfirmasi', () => {
+    expect(projectState(confirmed, [])).toEqual(confirmed)
+  })
+
+  it('event state di antrean diterapkan berurutan; shoot diabaikan', () => {
+    const pending = [
+      stateItem('BREAK_START', '2026-11-30T01:00:00Z'),
+      { event: 'shoot', payload: {} },
+      stateItem('BREAK_END', '2026-11-30T01:30:00Z'),
+      stateItem('SETUP_START', '2026-11-30T01:31:00Z')
+    ]
+    expect(projectState(confirmed, pending)).toEqual({ state: 'SETUP', since: '2026-11-30T01:31:00Z' })
+  })
+
+  it('setiap event state punya keadaan tujuan; change part belum aktif', () => {
+    expect(Object.keys(NEXT_STATE).sort()).toEqual(Object.keys(ENABLED_IN).filter(a => a === a.toUpperCase()).sort())
+    expect(isEnabled('changePart', 'RUNNING')).toBe(false)
   })
 })

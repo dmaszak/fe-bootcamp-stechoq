@@ -1,5 +1,5 @@
 import { io } from 'socket.io-client'
-import { API_URL, handleExpiredSession } from '../api/client'
+import { API_URL, handleExpiredSession, refreshSession } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 
 /*
@@ -17,19 +17,33 @@ const users = new Map() // namespace → jumlah komponen yang sedang memakai
 const SESSION_ENDED = ['UNAUTHENTICATED', 'TOKEN_INVALID', 'TOKEN_EXPIRED', 'USER_INACTIVE']
 
 function createSocket(namespace) {
+  let connectionToken = null
   const socket = io(`${API_URL}${namespace}`, {
     // Bentuk fungsi: dibaca ulang setiap kali menyambung (termasuk reconnect),
     // sehingga selalu memakai token terbaru setelah login ulang
-    auth: callback => callback({ token: useAuthStore().token }),
+    auth: (callback) => {
+      connectionToken = useAuthStore().token
+      callback({ token: connectionToken })
+    },
     // Baru tersambung saat ada halaman yang memakainya
     autoConnect: false
   })
 
-  socket.on('connect_error', (error) => {
-    // Koneksi yang ditolak middleware TIDAK disambung ulang otomatis oleh
-    // Socket.IO. useSocket memanggil connect() lagi saat halaman dibuka
-    // setelah login. Error FORBIDDEN ditampilkan halaman lewat useSocket.
-    if (SESSION_ENDED.includes(error.message)) handleExpiredSession()
+  socket.on('connect_error', async (error) => {
+    const expiredToken = connectionToken
+    if (error.message === 'TOKEN_EXPIRED') {
+      try {
+        if (await refreshSession(expiredToken)) {
+          if (users.get(namespace) > 0) socket.connect()
+          return
+        }
+      } catch (refreshError) {
+        if (!refreshError.response || refreshError.response.status >= 500) return
+      }
+    }
+    if (SESSION_ENDED.includes(error.message) && useAuthStore().token === expiredToken) {
+      handleExpiredSession()
+    }
   })
 
   return socket

@@ -1,15 +1,15 @@
 {
   "roles": [
-    { "id": 1, "name": "Admin", "description": "Mengelola masterdata dan pengguna" },
-    { "id": 2, "name": "Supervisor", "description": "Menyusun dan menyetujui work order, membaca laporan" },
-    { "id": 3, "name": "Operator", "description": "Menjalankan mesin lewat Operator Playground" },
-    { "id": 4, "name": "Display", "description": "Akun layar Andon di lantai produksi" }
+    { "id": 1, "name": "Admin", "description": "Mengelola masterdata dan pengguna", "isActive": true },
+    { "id": 2, "name": "Supervisor", "description": "Menyusun dan menyetujui work order, membaca laporan", "isActive": true },
+    { "id": 3, "name": "Operator", "description": "Menjalankan mesin lewat Operator Playground", "isActive": true },
+    { "id": 4, "name": "Display", "description": "Akun layar Andon di lantai produksi", "isActive": true }
   ],
   "users": [
-    { "id": 1, "name": "Admin Pabrik", "email": "admin@contoh.id", "password": "password123", "roleId": 1, "machineIds": [], "isActive": true },
-    { "id": 2, "name": "Sari Supervisor", "email": "supervisor@contoh.id", "password": "password123", "roleId": 2, "machineIds": [], "isActive": true },
-    { "id": 3, "name": "Budi Operator", "email": "operator@contoh.id", "password": "password123", "roleId": 3, "machineIds": [1, 2], "isActive": true },
-    { "id": 4, "name": "Layar Andon Line A", "email": "display@contoh.id", "password": "password123", "roleId": 4, "machineIds": [], "isActive": true }
+    { "id": 1, "nik": "ADM-001", "name": "Admin Pabrik", "email": "admin@contoh.id", "password": "password123", "roleId": 1, "machineIds": [], "isActive": true },
+    { "id": 2, "nik": "SPV-001", "name": "Sari Supervisor", "email": "supervisor@contoh.id", "password": "password123", "roleId": 2, "machineIds": [], "isActive": true },
+    { "id": 3, "nik": "OP-001", "name": "Budi Operator", "email": "operator@contoh.id", "password": "password123", "roleId": 3, "machineIds": [1, 2], "isActive": true },
+    { "id": 4, "nik": "DSP-001", "name": "Layar Andon Line A", "email": "display@contoh.id", "password": "password123", "roleId": 4, "machineIds": [], "isActive": true }
   ],
   "shifts": [
     { "id": 1, "name": "Pagi", "startTime": "06:00", "endTime": "14:00", "breakMinutes": 60, "isActive": true },
@@ -28,20 +28,26 @@
     { "id": 4, "partNumber": "P-004", "partName": "Tutup Botol 28 mm", "plannedCtSec": 12, "isActive": false }
   ],
   "abnormalities": [
-    { "id": 1, "code": "AB-01", "name": "Mold bermasalah", "isActive": true },
-    { "id": 2, "code": "AB-02", "name": "Material habis", "isActive": true },
-    { "id": 3, "code": "AB-03", "name": "Mesin error", "isActive": true },
-    { "id": 4, "code": "AB-04", "name": "Robot pengambil macet", "isActive": true }
+    { "id": 1, "causeGroup": "MACHINE", "code": "AB-01", "name": "Mold bermasalah", "isActive": true },
+    { "id": 2, "causeGroup": "MATERIAL", "code": "AB-02", "name": "Material habis", "isActive": true },
+    { "id": 3, "causeGroup": "MACHINE", "code": "AB-03", "name": "Mesin error", "isActive": true },
+    { "id": 4, "causeGroup": "METHOD", "code": "AB-04", "name": "Robot pengambil macet", "isActive": true }
   ],
   "productionSetups": [
-    { "id": 1, "code": "ST-01", "name": "Ganti mold", "isActive": true },
-    { "id": 2, "code": "ST-02", "name": "Ganti material", "isActive": true },
-    { "id": 3, "code": "ST-03", "name": "Purging", "isActive": true }
+    { "id": 1, "standardMinutes": 15, "code": "ST-01", "name": "Ganti mold", "isActive": true },
+    { "id": 2, "standardMinutes": 10, "code": "ST-02", "name": "Ganti material", "isActive": true },
+    { "id": 3, "standardMinutes": 20, "code": "ST-03", "name": "Purging", "isActive": true }
   ],
   "defects": [
-    { "id": 1, "code": "DF-01", "name": "Short shot", "isActive": true },
-    { "id": 2, "code": "DF-02", "name": "Flash", "isActive": true },
-    { "id": 3, "code": "DF-03", "name": "Sink mark", "isActive": true }
+    { "id": 1, "action": "SCRAP", "code": "DF-01", "name": "Short shot", "isActive": true },
+    { "id": 2, "action": "REWORK", "code": "DF-02", "name": "Flash", "isActive": true },
+    { "id": 3, "action": "SCRAP", "code": "DF-03", "name": "Sink mark", "isActive": true },
+    { "id": 4, "action": "REWORK", "code": "DF-04", "name": "Warpage", "isActive": true },
+    { "id": 5, "action": "REWORK", "code": "DF-05", "name": "Burn mark", "isActive": true },
+    { "id": 6, "action": "REWORK", "code": "DF-06", "name": "Weld line", "isActive": true },
+    { "id": 7, "action": "REWORK", "code": "DF-07", "name": "Bubble", "isActive": true },
+    { "id": 8, "action": "REWORK", "code": "DF-08", "name": "Discoloration", "isActive": true },
+    { "id": 9, "action": "REWORK", "code": "DF-09", "name": "Crack", "isActive": true }
   ],
   "workOrders": [
     { "id": 1, "number": "PROD-20261008-0001", "productionDate": "2026-10-08", "shiftId": 1, "machineId": 1, "itemId": 1, "monthlyPlanId": null, "planQty": 800, "plannedCtSec": 30, "plannedDandoriMin": 0, "status": "APPROVED", "statusReason": null, "createdAt": "2026-11-16T01:00:00.000Z", "updatedAt": "2026-11-16T01:00:00.000Z" },

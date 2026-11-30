@@ -15,3 +15,8 @@ export async function login(email, password) {
 export async function me() {
   return unwrap(await client.get('/auth/me'))
 }
+
+/** Cabut keluarga refresh token dan hapus cookie pada browser ini. */
+export async function logout() {
+  await client.post('/auth/logout')
+}

@@ -1,23 +1,25 @@
 /*
  * Namespace Socket.IO /production tiruan (Modul Ajar Backend P6–P7).
  *
- *   join  { shiftSessionId }                                → { ok: true, output, state, since }
+ *   join  { shiftSessionId }                                → { ok: true, output, ng, state, since, totals }
  *   shoot { messageId, shiftSessionId, occurredAt }         → { ok: true, output }
  *   state { messageId, shiftSessionId, event, occurredAt,
  *           abnormalityId?, productionSetupId? }            → { ok: true, state, since, duplicate? }
- *   gagal                                                   → { ok: false, error: { code, message } }
+ *   gagal                                                   → { ok: false, error: { code, message, details? } }
  *
  * Aturan yang ditiru dari BE:
  *   - idempoten per messageId: kiriman ulang dijawab sama seperti kiriman pertama
  *   - ack baru dikirim setelah data tersimpan
- *   - Shoot hanya saat RUNNING; transisi keadaan mengikuti TRANSITIONS di bawah
- *   - event yang terjadi sebelum keadaan berjalan dimulai ditolak LATE_EVENT
+ *   - transisi keadaan mengikuti TRANSITIONS di bawah (= STATE_RULES BE P7)
+ *   - Shoot diterima bila occurredAt jatuh di segmen RUNNING (Shoot terlambat
+ *     boleh masuk ke segmen RUNNING sebelumnya), selain itu MACHINE_NOT_RUNNING
+ *   - event state yang lebih awal dari keadaan berjalan ditolak LATE_EVENT
  *   - event satu mesin diproses berurutan (antrean per mesin)
  */
 const crypto = require('node:crypto')
 const { z } = require('zod')
 
-// Tabel transisi (asumsi, cocokkan dengan tabel BE P7): keadaan → event → keadaan baru
+// Tabel transisi, sama dengan STATE_RULES BE P7: keadaan → event → keadaan baru
 const TRANSITIONS = {
   RUNNING: { ABNORMALITY_START: 'STOP', BREAK_START: 'BREAK', SETUP_START: 'SETUP' },
   STOP: { ABNORMALITY_END: 'RUNNING' },
@@ -55,7 +57,9 @@ const stateSchema = z.object({
   }
 })
 
-const fail = (code, message) => ({ ok: false, error: { code, message } })
+const fail = (code, message, details) => ({ ok: false, error: details ? { code, message, details } : { code, message } })
+
+const TRACKED = ['STOP', 'BREAK', 'SETUP']
 
 // workOrders: { present(wo), transition(wo, toStatus, action, userId) } dari server.cjs,
 // karena start dan finish shift juga memindahkan status work order
@@ -114,9 +118,32 @@ module.exports = function setupProduction({ io, db, auth, andon, connectedMachin
   }
 
   const outputOf = shiftSessionId => db.get('cycles').filter({ shiftSessionId }).size().value()
+  const ngOf = shiftSessionId => db.get('sessionDefects').filter({ shiftSessionId }).sumBy('qty').value() ?? 0
+
+  /** Segmen keadaan sesi dari log event `state`: [{ state, from, to }] (to null = berjalan). */
+  function segmentsOf(session) {
+    const events = db.get('stateEvents').filter({ shiftSessionId: session.id }).sortBy('occurredAt').value()
+    const segments = [{ state: 'RUNNING', from: session.startedAt, to: null }]
+    for (const event of events) {
+      segments.at(-1).to = event.occurredAt
+      segments.push({ state: event.stateAfter, from: event.occurredAt, to: null })
+    }
+    if (session.finishedAt) segments.at(-1).to = session.finishedAt
+    return segments
+  }
+
+  /** Detik STOP/BREAK/SETUP yang sudah selesai (sama dengan `totals` di BE). */
+  function totalsOf(session) {
+    const totals = { STOP: 0, BREAK: 0, SETUP: 0 }
+    for (const { state, from, to } of segmentsOf(session)) {
+      if (TRACKED.includes(state) && to) totals[state] += Math.max(0, (Date.parse(to) - Date.parse(from)) / 1000)
+    }
+    return totals
+  }
 
   // Bentuk sesi sesuai kontrak: output dihitung server, WO ikut dikirim
-  function publicSession({ id, workOrderId, machineId, operatorId, startedAt, finishedAt, state, stateSince }) {
+  function publicSession(session) {
+    const { id, workOrderId, machineId, operatorId, startedAt, finishedAt, state, stateSince } = session
     const workOrder = db.get('workOrders').find({ id: workOrderId }).value()
     return {
       id,
@@ -128,6 +155,8 @@ module.exports = function setupProduction({ io, db, auth, andon, connectedMachin
       state,
       stateSince,
       output: outputOf(id),
+      ng: ngOf(id),
+      totals: totalsOf(session),
       workOrder: workOrder ? workOrders.present(workOrder) : null
     }
   }
@@ -148,12 +177,17 @@ module.exports = function setupProduction({ io, db, auth, andon, connectedMachin
 
   function checkTime(session, occurredAt) {
     const time = Date.parse(occurredAt)
-    if (time > Date.now() + FUTURE_TOLERANCE_MS) return fail('INVALID_TIME', 'Waktu kejadian berada di masa depan')
-    if (time < Date.parse(session.startedAt)) return fail('INVALID_TIME', 'Waktu kejadian sebelum shift dimulai')
-    if (time < Date.parse(session.stateSince)) {
-      return fail('LATE_EVENT', `Kejadian terjadi sebelum mesin ${STATE_LABELS[session.state]} sejak ${session.stateSince}`)
-    }
+    if (time > Date.now() + FUTURE_TOLERANCE_MS) return fail('INVALID_TIME', 'Waktu kejadian berada di masa depan; periksa jam tablet')
+    if (time < Date.parse(session.startedAt) - FUTURE_TOLERANCE_MS) return fail('INVALID_TIME', 'Waktu kejadian sebelum shift dimulai')
     return null
+  }
+
+  // Jam tablet sedikit tertinggal dari server: dianggap tepat saat start
+  const clampToStart = (session, occurredAt) => (Date.parse(occurredAt) < Date.parse(session.startedAt) ? session.startedAt : occurredAt)
+
+  function stateAt(session, occurredAt) {
+    const time = Date.parse(occurredAt)
+    return segmentsOf(session).find(({ from, to }) => Date.parse(from) <= time && (!to || Date.parse(to) > time))?.state
   }
 
   function processShoot(payload, machineIds) {
@@ -167,26 +201,29 @@ module.exports = function setupProduction({ io, db, auth, andon, connectedMachin
 
     const { session, error } = loadSession(shiftSessionId, machineIds)
     if (error) return error
-    if (session.state !== 'RUNNING') {
-      return fail('MACHINE_NOT_RUNNING', `Shoot tidak bisa dicatat saat mesin ${STATE_LABELS[session.state]}`)
-    }
     const timeError = checkTime(session, occurredAt)
     if (timeError) return timeError
+    if (stateAt(session, clampToStart(session, occurredAt)) !== 'RUNNING') {
+      return fail('MACHINE_NOT_RUNNING', session.state === 'RUNNING'
+        ? 'Waktu Shoot jatuh saat mesin tidak Berjalan'
+        : `Shoot tidak bisa dicatat saat mesin ${STATE_LABELS[session.state]}`)
+    }
 
+    const at = clampToStart(session, occurredAt)
     const previous = db.get('cycles').filter({ shiftSessionId }).maxBy('occurredAt').value()
     const output = db.get('cycles').filter({ shiftSessionId }).size().value() + 1
-    const lastCtSec = previous ? Math.round((Date.parse(occurredAt) - Date.parse(previous.occurredAt)) / 100) / 10 : null
+    const lastCtSec = previous ? Math.round((Date.parse(at) - Date.parse(previous.occurredAt)) / 100) / 10 : null
 
     db.get('cycles').push({
       id: crypto.randomUUID(),
       shiftSessionId,
       messageId,
-      occurredAt,
+      occurredAt: at,
       receivedAt: new Date().toISOString(),
       outputAfter: output
     }).write()
 
-    andon.emitChange(machineById(session.machineId).code, { type: 'cycle', output, lastCtSec, occurredAt })
+    andon.emitChange(machineById(session.machineId).code, { type: 'cycle', output, lastCtSec, occurredAt: at })
     return { ok: true, output }
   }
 
@@ -203,15 +240,19 @@ module.exports = function setupProduction({ io, db, auth, andon, connectedMachin
 
     const next = TRANSITIONS[session.state]?.[event]
     if (!next) {
-      return fail('INVALID_TRANSITION', `${event} tidak bisa dikirim saat mesin ${STATE_LABELS[session.state]}`)
+      return fail('INVALID_TRANSITION', `${event} tidak bisa dikirim saat mesin ${STATE_LABELS[session.state]}`, { state: session.state, event })
     }
     const timeError = checkTime(session, occurredAt)
     if (timeError) return timeError
+    const at = clampToStart(session, occurredAt)
+    if (Date.parse(at) < Date.parse(session.stateSince)) {
+      return fail('LATE_EVENT', `Kejadian lebih awal dari keadaan ${STATE_LABELS[session.state]} yang berjalan sejak ${session.stateSince}`)
+    }
 
-    const abnormality = abnormalityId !== undefined && db.get('abnormalities').find({ id: abnormalityId }).value()
-    if (event === 'ABNORMALITY_START' && !abnormality) return fail('NOT_FOUND', 'Jenis abnormality tidak ditemukan')
-    if (event === 'SETUP_START' && !db.get('productionSetups').find({ id: productionSetupId }).value()) {
-      return fail('NOT_FOUND', 'Jenis setup tidak ditemukan')
+    const abnormality = abnormalityId !== undefined && db.get('abnormalities').find({ id: abnormalityId, isActive: true }).value()
+    if (event === 'ABNORMALITY_START' && !abnormality) return fail('NOT_FOUND', 'Jenis abnormality tidak ditemukan atau nonaktif')
+    if (event === 'SETUP_START' && !db.get('productionSetups').find({ id: productionSetupId, isActive: true }).value()) {
+      return fail('NOT_FOUND', 'Jenis dandori tidak ditemukan atau nonaktif')
     }
 
     db.get('stateEvents').push({
@@ -219,21 +260,21 @@ module.exports = function setupProduction({ io, db, auth, andon, connectedMachin
       shiftSessionId,
       messageId,
       event,
-      occurredAt,
+      occurredAt: at,
       receivedAt: new Date().toISOString(),
       abnormalityId: abnormalityId ?? null,
       productionSetupId: productionSetupId ?? null,
       stateAfter: next,
-      sinceAfter: occurredAt
+      sinceAfter: at
     }).write()
-    db.get('shiftSessions').find({ id: shiftSessionId }).assign({ state: next, stateSince: occurredAt }).write()
+    db.get('shiftSessions').find({ id: shiftSessionId }).assign({ state: next, stateSince: at }).write()
 
     const code = machineById(session.machineId).code
-    andon.emitChange(code, { type: 'state', state: next, since: occurredAt })
+    andon.emitChange(code, { type: 'state', state: next, since: at })
     if (event === 'ABNORMALITY_START') {
-      andon.alertLine({ machineCode: code, abnormality: { id: abnormality.id, code: abnormality.code, name: abnormality.name }, since: occurredAt })
+      andon.alertLine({ machineCode: code, abnormality: { id: abnormality.id, code: abnormality.code, name: abnormality.name }, since: at })
     }
-    return { ok: true, state: next, since: occurredAt }
+    return { ok: true, state: next, since: at }
   }
 
   // Event satu mesin diproses satu per satu sesuai urutan datang
@@ -285,7 +326,7 @@ module.exports = function setupProduction({ io, db, auth, andon, connectedMachin
       socket.data.machineCode = machineById(session.machineId).code
       refreshConnection(socket.data.machineCode)
       // Angka dan keadaan terkini, agar Playground yang tersambung ulang langsung benar
-      reply(ack)({ ok: true, output: outputOf(session.id), state: session.state, since: session.stateSince })
+      reply(ack)({ ok: true, output: outputOf(session.id), ng: ngOf(session.id), state: session.state, since: session.stateSince, totals: totalsOf(session) })
     })
 
     for (const [event, processor] of [['shoot', processShoot], ['state', processState]]) {

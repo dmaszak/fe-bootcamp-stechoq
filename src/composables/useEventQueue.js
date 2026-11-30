@@ -30,6 +30,9 @@ import { useSocket } from './useSocket'
 const ACK_TIMEOUT_MS = 5000
 const MAX_DELAY_MS = 30_000
 
+/** Kunci localStorage antrean satu sesi shift. Dihapus setelah finish shift berhasil. */
+export const queueKey = shiftSessionId => `andon.queue.${shiftSessionId}`
+
 /** Jeda sebelum percobaan ulang ke-n: 1 s, 2 s, 4 s, 8 s, 16 s, lalu 30 s seterusnya. */
 export function retryDelay(attempt) {
   return Math.min(1000 * 2 ** attempt, MAX_DELAY_MS)
@@ -47,7 +50,8 @@ export function retryDelay(attempt) {
  * @param {() => boolean} [options.isConnected]
  * @param {(event: string, res: object, payload: object) => void} [options.onAck]
  * @param {(event: string, error: import('../api/errors').ApiError, payload: object) => void} [options.onReject]
- * @param {(state: object) => void} [options.onChange]  dipanggil setiap keadaan berubah
+ * @param {(state: object) => void} [options.onChange]  dipanggil setiap keadaan berubah:
+ *   { pendingCount, items, isFlushing, lastError, rejected }
  */
 export function createQueue({
   storage,
@@ -82,7 +86,7 @@ export function createQueue({
   }
 
   function notify() {
-    onChange({ pendingCount: items.length, isFlushing, lastError, rejected })
+    onChange({ pendingCount: items.length, items, isFlushing, lastError, rejected })
   }
 
   function clearTimer() {
@@ -127,14 +131,13 @@ export function createQueue({
         lastError = null
         dropHead()
 
-        if (res?.ok) {
-          onAck(event, res, payload)
-        } else {
-          const apiError = fromAck(res)
-          rejected = [...rejected, { event, payload, error: apiError }]
-          onReject(event, apiError, payload)
-        }
+        // Berhasil atau ditolak: event keluar dari antrean dan TIDAK dikirim
+        // ulang. Halaman diberi tahu jumlah antrean terbaru DULU, baru onAck /
+        // onReject, sehingga di dalam callback pendingCount sudah benar.
+        if (!res?.ok) rejected = [...rejected, { event, payload, error: fromAck(res) }]
         notify()
+        if (res?.ok) onAck(event, res, payload)
+        else onReject(event, rejected.at(-1).error, payload)
       }
     } finally {
       isFlushing = false
@@ -179,24 +182,33 @@ export function createQueue({
     dispose: clearTimer,
     get pendingCount() {
       return items.length
+    },
+    get items() {
+      return [...items]
     }
   }
 }
 
 /**
- * Composable untuk halaman Playground: satu antrean per sesi shift.
+ * Composable untuk halaman Playground: satu antrean per sesi shift
+ * (kunci localStorage `andon.queue.<id sesi>`), memakai koneksi /production
+ * yang sama untuk join, shoot, dan state.
  *
  * Contoh:
  *   const { push, pendingCount, connected } = useEventQueue({
  *     shiftSessionId,                       // ref; null bila shift belum dimulai
  *     onAck: (event, res) => { output.value = res.output ?? output.value },
- *     onReject: (event, error) => toast.add({ title: error.message, color: 'error' })
+ *     onReject: (event, error) => toast.add({ title: error.message, color: 'error' }),
+ *     onJoin: res => { output.value = res.output },   // ack join: keadaan terkini sesi
+ *     onJoinError: error => { ... }                   // misalnya SESSION_CLOSED
  *   })
  *   push('shoot')
  *   push('state', { event: 'ABNORMALITY_START', abnormalityId: 1 })
  */
-export function useEventQueue({ shiftSessionId, onAck, onReject }) {
+export function useEventQueue({ shiftSessionId, onAck, onReject, onJoin = () => {}, onJoinError = () => {} }) {
   const pendingCount = ref(0)
+  /** Isi antrean (salinan), misalnya untuk menampilkan keadaan yang diminta. */
+  const pendingItems = shallowRef([])
   const isFlushing = ref(false)
   /** @type {import('vue').Ref<Error | null>} */
   const lastError = ref(null)
@@ -216,12 +228,18 @@ export function useEventQueue({ shiftSessionId, onAck, onReject }) {
     if (!id || !socket.connected) return
     try {
       const res = await socket.timeout(ACK_TIMEOUT_MS).emitWithAck('join', { shiftSessionId: id })
+      // Sesi sudah berganti selama menunggu ack: abaikan jawaban sesi lama
+      if (id !== toValue(shiftSessionId)) return
       if (!res.ok) {
         lastError.value = fromAck(res)
+        onJoinError(lastError.value)
         return
       }
+      onJoin(res)
+      // Room dulu, baru antrean: event yang tiba sebelum join bisa ditolak
       queue.value?.retryNow()
     } catch (err) {
+      // Ack join tidak datang (timeout): dicoba lagi saat tersambung berikutnya
       lastError.value = err
     }
   }
@@ -231,12 +249,13 @@ export function useEventQueue({ shiftSessionId, onAck, onReject }) {
     queue.value?.dispose()
     queue.value = null
     pendingCount.value = 0
+    pendingItems.value = []
     rejected.value = []
     if (!id) return
 
     queue.value = createQueue({
       storage: window.localStorage,
-      key: `andon.queue.${id}`,
+      key: queueKey(id),
       shiftSessionId: id,
       isConnected: () => socket.connected,
       send: (event, payload) => socket.timeout(ACK_TIMEOUT_MS).emitWithAck(event, payload),
@@ -244,6 +263,7 @@ export function useEventQueue({ shiftSessionId, onAck, onReject }) {
       onReject,
       onChange: (state) => {
         pendingCount.value = state.pendingCount
+        pendingItems.value = state.items
         isFlushing.value = state.isFlushing
         lastError.value = state.lastError
         rejected.value = state.rejected
@@ -257,8 +277,11 @@ export function useEventQueue({ shiftSessionId, onAck, onReject }) {
   return {
     push: (event, data) => queue.value?.push(event, data),
     flush: () => queue.value?.retryNow(),
+    // join ulang: mengambil keadaan terkini dari server (onJoin), lalu flush
+    join: () => joinAndFlush(),
     clearRejected: () => queue.value?.clearRejected(),
     pendingCount,
+    pendingItems,
     connected,
     isFlushing,
     lastError,

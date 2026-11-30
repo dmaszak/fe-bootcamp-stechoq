@@ -17,14 +17,14 @@ export const menuItems = [
     icon: 'i-lucide-database',
     defaultOpen: true,
     children: [
+      { label: 'Role', to: '/masterdata/roles', permission: 'masterdata:read' },
+      { label: 'User', to: '/masterdata/users', permission: 'user:read' },
       { label: 'Shift', to: '/masterdata/shifts', permission: 'masterdata:read' },
       { label: 'Mesin', to: '/masterdata/machines', permission: 'masterdata:read' },
       { label: 'Item', to: '/masterdata/items', permission: 'masterdata:read' },
       { label: 'Abnormality', to: '/masterdata/abnormalities', permission: 'masterdata:read' },
-      { label: 'Setup produksi', to: '/masterdata/production-setups', permission: 'masterdata:read' },
-      { label: 'Defect', to: '/masterdata/defects', permission: 'masterdata:read' },
-      { label: 'Pengguna', to: '/masterdata/users', permission: 'masterdata:read' },
-      { label: 'Peran', to: '/masterdata/roles', permission: 'masterdata:read' }
+      { label: 'Setup Produksi', to: '/masterdata/production-setups', permission: 'masterdata:read' },
+      { label: 'Defect', to: '/masterdata/defects', permission: 'masterdata:read' }
     ]
   },
   {

@@ -7,6 +7,7 @@
  *   - Socket.IO namespace /production (mock/production.cjs) dan /andon (mock/andon.cjs)
  *
  * Variabel lingkungan (semuanya opsional):
+ *   MOCK_PORT=3001       port API tiruan (bawaan 3000)
  *   MOCK_TOKEN_TTL=60     umur token dalam detik (bawaan 28800 = 8 jam)
  *   MOCK_DROP_ACK=0.2     20% ack /production sengaja tidak dikirim setelah data tersimpan
  *   MOCK_AUTO_SHOOT=1     simulator otomatis untuk MC-03
@@ -40,11 +41,30 @@ const TOKEN_SECRET = 'rahasia-server-tiruan'
 // salinannya, db.runtime.json (di-.gitignore), supaya data awal tetap bersih.
 // Jalankan `pnpm mock:reset` untuk kembali ke data awal.
 const SEED_FILE = path.join(__dirname, 'db.json')
-const RUNTIME_FILE = path.join(__dirname, 'db.runtime.json')
+const RUNTIME_FILE = process.env.MOCK_DB_FILE ?? path.join(__dirname, 'db.runtime.json')
 if (!fs.existsSync(RUNTIME_FILE)) fs.copyFileSync(SEED_FILE, RUNTIME_FILE)
 
 const router = jsonServer.router(RUNTIME_FILE)
 const db = router.db
+// Data yang dibuat sebelum P05 tetap dapat ditampilkan dan diubah.
+const legacyDefaults = {
+  roles: () => ({ isActive: true }),
+  users: row => ({ nik: `LEGACY-${row.id}` }),
+  machines: () => ({ itemIds: [] }),
+  abnormalities: () => ({ causeGroup: 'MACHINE' }),
+  productionSetups: () => ({ standardMinutes: 15 }),
+  defects: () => ({ action: 'SCRAP' })
+}
+const seed = JSON.parse(fs.readFileSync(SEED_FILE, 'utf8'))
+for (const [collection, defaults] of Object.entries(legacyDefaults)) {
+  const rows = db.get(collection).value()
+  const normalized = rows.map((row) => {
+    const initial = seed[collection].find(item => item.id === row.id)
+    const missing = Object.entries(defaults(row)).filter(([field]) => row[field] == null)
+    return { ...row, ...Object.fromEntries(missing.map(([field, value]) => [field, initial?.[field] ?? value])) }
+  })
+  if (JSON.stringify(rows) !== JSON.stringify(normalized)) db.set(collection, normalized).write()
+}
 
 // ---------------------------------------------------------------------------
 // Error dan respons
@@ -104,7 +124,9 @@ function authenticate(token, { permissions }) {
   const user = db.get('users').find({ id: claims.sub }).value()
   if (!user || !user.isActive) throw new Error('TOKEN_INVALID')
 
-  const role = db.get('roles').find({ id: user.roleId }).value()?.name ?? null
+  const roleRecord = db.get('roles').find({ id: user.roleId }).value()
+  if (!roleRecord || roleRecord.isActive === false) throw new Error('TOKEN_INVALID')
+  const role = roleRecord.name
   return {
     id: user.id,
     name: user.name,
@@ -377,16 +399,18 @@ const WO_STATUS_LABELS = {
 async function main() {
   // Peta izin diambil dari berkas FE yang sama (modul ES), supaya mock dan FE
   // tidak mungkin berbeda. Impor dinamis dipakai karena berkas ini CommonJS.
+  const { MASTERDATA_CONFIG } = await import('../src/config/masterdata.js')
   const { permissionsForRole } = await import('../src/config/permissions.js')
   const auth = token => authenticate(token, { permissions: permissionsForRole })
 
   const app = jsonServer.create()
   const api = jsonServer.create()
 
-  // CORS hanya untuk aplikasi Vite, tanpa credentials (BE tidak memakai cookie)
+  // CORS untuk aplikasi Vite dengan konfigurasi Axios yang sama seperti BE
   app.use((req, res, next) => {
     if (req.headers.origin === ALLOWED_ORIGIN) {
       res.setHeader('Access-Control-Allow-Origin', ALLOWED_ORIGIN)
+      res.setHeader('Access-Control-Allow-Credentials', 'true')
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS')
       res.setHeader('Vary', 'Origin')
@@ -434,12 +458,14 @@ async function main() {
     if (!body) return
 
     const user = db.get('users').find({ email: body.email.toLowerCase() }).value()
-    if (!user || user.password !== body.password || !user.isActive) {
+    const role = user && db.get('roles').find({ id: user.roleId }).value()
+    if (!user || user.password !== body.password || !user.isActive || !role || role.isActive === false) {
       return sendError(res, 401, 'INVALID_CREDENTIALS', 'Email atau kata sandi salah')
     }
-    const role = db.get('roles').find({ id: user.roleId }).value()?.name ?? null
-    res.json({ data: { token: signToken(user), user: { id: user.id, name: user.name, role } } })
+    res.json({ data: { token: signToken(user), user: { id: user.id, name: user.name, role: role.name } } })
   })
+
+  api.post('/auth/logout', (_req, res) => res.sendStatus(204))
 
   // Semua rute di bawah ini wajib membawa token yang masih berlaku
   api.use((req, res, next) => {
@@ -476,6 +502,118 @@ async function main() {
     next()
   })
 
+  const roleSchema = z.object({
+    name: z.string().trim().min(1, 'Nama role wajib diisi'),
+    description: z.string().trim().max(200).nullish(),
+    isActive: z.boolean().default(true)
+  })
+
+  api.post('/roles', requirePermission('masterdata:write'), (req, res, next) => {
+    const role = validate(roleSchema, req.body, res)
+    if (!role) return
+    const exists = db.get('roles').find(row => row.name.toLowerCase() === role.name.toLowerCase()).value()
+    if (exists) return sendError(res, 409, 'ROLE_NAME_TAKEN', 'Nama role sudah digunakan')
+    req.body = role
+    next()
+  })
+
+  api.patch('/roles/:id', requirePermission('masterdata:write'), (req, res, next) => {
+    const id = Number(req.params.id)
+    const current = db.get('roles').find({ id }).value()
+    if (!current) return sendError(res, 404, 'NOT_FOUND', 'Role tidak ditemukan')
+
+    const role = validate(roleSchema, { ...current, ...req.body }, res)
+    if (!role) return
+    const exists = db.get('roles').find(row => row.id !== id && row.name.toLowerCase() === role.name.toLowerCase()).value()
+    if (exists) return sendError(res, 409, 'ROLE_NAME_TAKEN', 'Nama role sudah digunakan')
+    if (current.isActive !== false && !role.isActive) {
+      const assigned = db.get('users').find({ roleId: id, isActive: true }).value()
+      if (assigned) return sendError(res, 409, 'ROLE_IN_USE', 'Pindahkan atau nonaktifkan user dengan role ini terlebih dahulu')
+    }
+    req.body = role
+    next()
+  })
+
+  const userSchema = z.object({
+    nik: z.string().trim().regex(/^[A-Za-z0-9-]{1,20}$/, 'Format NIK tidak valid').transform(value => value.toUpperCase()),
+    name: z.string().trim().min(1, 'Nama wajib diisi'),
+    email: z.email('Masukkan email yang valid').transform(value => value.toLowerCase()),
+    password: z.string().min(8, 'Kata sandi minimal 8 karakter'),
+    roleId: z.number().int().positive('Role wajib dipilih'),
+    machineIds: z.array(z.number().int().positive()),
+    isActive: z.boolean().default(true)
+  })
+  const userUpdateSchema = userSchema.extend({
+    password: z.string().min(8, 'Kata sandi minimal 8 karakter').optional()
+  })
+
+  function saveUser(req, res, next, current) {
+    const user = validate(current ? userUpdateSchema : userSchema, { ...current, ...req.body }, res)
+    if (!user) return
+    const relations = [
+      ['roleId', 'roles', [user.roleId]],
+      ['machineIds', 'machines', user.machineIds]
+    ]
+    for (const [field, collection, ids] of relations) {
+      if (ids.some(id => !db.get(collection).find({ id }).value())) {
+        return sendError(res, 400, 'VALIDATION_ERROR', MESSAGES.VALIDATION_ERROR, [
+          { path: [field], message: 'Data rujukan tidak ditemukan' }
+        ])
+      }
+    }
+    const users = db.get('users').value().filter(row => row.id !== current?.id)
+    if (users.some(row => row.nik.toUpperCase() === user.nik)) return sendError(res, 409, 'USER_NIK_TAKEN', 'NIK sudah digunakan')
+    if (users.some(row => row.email.toLowerCase() === user.email)) return sendError(res, 409, 'USER_EMAIL_TAKEN', 'Email sudah digunakan')
+    req.body = user
+    next()
+  }
+
+  api.post('/users', requirePermission('masterdata:write'), (req, res, next) => saveUser(req, res, next))
+  api.patch('/users/:id', requirePermission('masterdata:write'), (req, res, next) => {
+    const current = db.get('users').find({ id: Number(req.params.id) }).value()
+    if (!current) return sendError(res, 404, 'NOT_FOUND', 'User tidak ditemukan')
+    saveUser(req, res, next, current)
+  })
+
+  const masters = [
+    ['machines', 'machines', 'code', 'MACHINE_CODE_TAKEN'],
+    ['items', 'items', 'partNumber', 'ITEM_PART_NUMBER_TAKEN'],
+    ['abnormalities', 'abnormalities', 'code', 'ABNORMALITY_CODE_TAKEN'],
+    ['production-setups', 'productionSetups', 'code', 'PRODUCTION_SETUP_CODE_TAKEN'],
+    ['defects', 'defects', 'code', 'DEFECT_CODE_TAKEN']
+  ]
+  for (const [resource, collection, uniqueField, conflictCode] of masters) {
+    const fields = MASTERDATA_CONFIG[resource].fields.map((field) => {
+      if (field.options) return [field.key, z.enum(field.options)]
+      if (field.type === 'multi-select') return [field.key, z.array(z.number().int()).default([])]
+      if (field.type === 'number') {
+        const number = z.number().positive()
+        return [field.key, field.integer ? number.int() : number]
+      }
+      const value = z.string().trim().min(1)
+      return [field.key, field.pattern ? value.regex(field.pattern) : value]
+    })
+    const schema = z.object({ ...Object.fromEntries(fields), isActive: z.boolean().default(true) })
+    const save = (req, res, next) => {
+      const id = Number(req.params.id)
+      const current = id ? db.get(collection).find({ id }).value() : undefined
+      if (req.method === 'PATCH' && !current) return sendError(res, 404, 'NOT_FOUND')
+      const data = validate(schema, { ...current, ...req.body }, res)
+      if (!data) return
+      const duplicate = db.get(collection).some(row => row.id !== id && row[uniqueField].toLowerCase() === data[uniqueField].toLowerCase()).value()
+      if (duplicate) return sendError(res, 409, conflictCode, `${data[uniqueField]} sudah digunakan`)
+      if (data.itemIds?.some(itemId => !db.get('items').find({ id: itemId }).value())) {
+        return sendError(res, 400, 'VALIDATION_ERROR', MESSAGES.VALIDATION_ERROR, [
+          { path: ['itemIds'], message: 'Ada item yang tidak ditemukan' }
+        ])
+      }
+      req.body = data
+      next()
+    }
+    api.post(`/${resource}`, requirePermission('masterdata:write'), save)
+    api.patch(`/${resource}/:id`, requirePermission('masterdata:write'), save)
+  }
+
   api.patch('/shifts/:id', requirePermission('masterdata:write'), (req, res, next) => {
     const id = Number(req.params.id)
     const current = db.get('shifts').find({ id }).value()
@@ -497,7 +635,7 @@ async function main() {
 
   // Operator hanya melihat work order mesin yang dipegangnya
   function visibleWorkOrders(user) {
-    return db.get('workOrders').filter(row => user.role !== 'Operator' || user.machineIds.includes(row.machineId))
+    return db.get('workOrders').filter(row => user.permissions.includes('workorder:read_all') || user.machineIds.includes(row.machineId))
   }
 
   const DATE_ONLY = z.string({ error: 'Tanggal produksi wajib diisi' }).regex(DATE_PATTERN, 'Tanggal produksi wajib berformat YYYY-MM-DD')
@@ -509,7 +647,12 @@ async function main() {
     const rows = visibleWorkOrders(req.user)
       .filter(row => !req.query.status || row.status === req.query.status)
       .filter(row => !req.query.productionDate || row.productionDate === req.query.productionDate)
-      .filter(row => !search || row.number.toLowerCase().includes(search))
+      .filter((row) => {
+        if (!search) return true
+        const { number, machine, item } = presentWorkOrder(row)
+        return [number, machine?.code, machine?.name, item?.partNumber, item?.partName]
+          .some(value => value?.toLowerCase().includes(search))
+      })
       // Sama dengan BE: tanggal terbaru dulu, lalu nomor
       .orderBy(['productionDate', 'number'], ['desc', 'asc'])
       .value()
@@ -731,7 +874,7 @@ async function main() {
   const defectSchema = z.object({
     defectId: z.number({ error: 'Jenis defect wajib dipilih' }).int(),
     qty: z.number({ error: 'Jumlah wajib diisi' }).int('Harus bilangan bulat').min(1, 'Jumlah minimal 1'),
-    note: z.string().max(200, 'Catatan maksimal 200 karakter').optional()
+    note: z.string().trim().max(500, 'Catatan maksimal 500 karakter').nullish()
   })
 
   // Sesi di mesin yang dipegang pengguna; mesin lain dijawab 404 seperti BE
@@ -796,23 +939,31 @@ async function main() {
     const body = validate(defectSchema, req.body, res)
     if (!body) return
 
-    if (!db.get('defects').find({ id: body.defectId }).value()) {
-      return sendError(res, 404, 'NOT_FOUND', 'Jenis defect tidak ditemukan')
+    const defect = db.get('defects').find({ id: body.defectId, isActive: true }).value()
+    if (!defect) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Jenis defect tidak ditemukan atau nonaktif',
+        [{ path: ['defectId'], message: 'Jenis defect tidak ditemukan atau nonaktif' }])
     }
-    const output = db.get('cycles').filter({ shiftSessionId: session.id }).size().value()
-    const ngSoFar = db.get('sessionDefects').filter({ shiftSessionId: session.id }).sumBy('qty').value()
-    if (ngSoFar + body.qty > output) {
-      return sendError(res, 422, 'NG_EXCEEDS_ACTUAL', `Total NG (${ngSoFar + body.qty}) melebihi output aktual (${output})`)
+    const actual = db.get('cycles').filter({ shiftSessionId: session.id }).size().value()
+    const ng = db.get('sessionDefects').filter({ shiftSessionId: session.id }).sumBy('qty').value() ?? 0
+    if (ng + body.qty > actual) {
+      const maxQty = Math.max(0, actual - ng)
+      return sendError(res, 422, 'NG_EXCEEDS_ACTUAL', `NG melebihi actual. NG maksimal ${maxQty} pcs (actual ${actual}, NG tercatat ${ng})`,
+        { actual, ng, maxQty })
     }
 
+    const now = new Date().toISOString()
     const record = {
       id: crypto.randomUUID(),
       shiftSessionId: session.id,
-      ...body,
-      createdAt: new Date().toISOString()
+      defectId: body.defectId,
+      qty: body.qty,
+      note: body.note || null,
+      occurredAt: now,
+      createdAt: now
     }
     db.get('sessionDefects').push(record).write()
-    res.status(201).json({ data: record })
+    res.status(201).json({ data: { ...record, ngTotal: ng + body.qty, defect: { id: defect.id, code: defect.code, name: defect.name } } })
   })
 
   // -------------------------------------------------------------------------
@@ -852,7 +1003,11 @@ async function main() {
 
     if (req.method === 'GET') {
       // Layar Andon (peran Display) butuh daftar mesin untuk memilih layar
-      const allowed = collection === 'machines' ? ['masterdata:read', 'andon:read'] : ['masterdata:read']
+      const readPermissions = {
+        machines: ['masterdata:read', 'andon:read'],
+        users: ['user:read']
+      }
+      const allowed = readPermissions[collection] ?? ['masterdata:read']
       if (!allowed.some(permission => req.user.permissions.includes(permission))) return sendError(res, 403, 'FORBIDDEN')
     } else if (req.method === 'DELETE') {
       return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Data tidak dihapus. Nonaktifkan dengan PATCH { "isActive": false }')

@@ -80,6 +80,13 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
+    '/latihan/counter': RouteRecordInfo<
+      '/latihan/counter',
+      '/latihan/counter',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
     '/login': RouteRecordInfo<
       '/login',
       '/login',
@@ -108,11 +115,18 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
-    '/masterdata/machines': RouteRecordInfo<
-      '/masterdata/machines',
+    '/masterdata/machines/': RouteRecordInfo<
+      '/masterdata/machines/',
       '/masterdata/machines',
       Record<never, never>,
       Record<never, never>,
+      | never
+    >,
+    '/masterdata/machines/[id]': RouteRecordInfo<
+      '/masterdata/machines/[id]',
+      '/masterdata/machines/:id',
+      { id: ParamValue<true> },
+      { id: ParamValue<false> },
       | never
     >,
     '/masterdata/production-setups': RouteRecordInfo<
@@ -240,6 +254,14 @@ declare module 'vue-router/auto-routes' {
       pathParamNames:
         | never
     }
+    'src/pages/latihan/counter.vue': {
+      routes:
+        | '/latihan/counter'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
     'src/pages/login.vue': {
       routes:
         | '/login'
@@ -272,13 +294,21 @@ declare module 'vue-router/auto-routes' {
       pathParamNames:
         | never
     }
-    'src/pages/masterdata/machines.vue': {
+    'src/pages/masterdata/machines/index.vue': {
       routes:
-        | '/masterdata/machines'
+        | '/masterdata/machines/'
       views:
         | never
       pathParamNames:
         | never
+    }
+    'src/pages/masterdata/machines/[id].vue': {
+      routes:
+        | '/masterdata/machines/[id]'
+      views:
+        | never
+      pathParamNames:
+        | 'id'
     }
     'src/pages/masterdata/production-setups.vue': {
       routes:

@@ -34,7 +34,7 @@ Buka http://localhost:5173 lalu masuk dengan salah satu akun contoh. Semua akun 
 | `operator@contoh.id` | Operator (MC-01, MC-02) | Operator Playground | masterdata (baca), work order mesinnya, production |
 | `display@contoh.id` | Display | Andon | andon |
 
-Token login berlaku **8 jam** dan tidak ada refresh token. Setelah token habis, pengguna diarahkan ke halaman login lalu kembali ke halaman asal.
+Backend memakai refresh token dalam cookie HttpOnly. Saat access token habis, dashboard memperbarui sesi dan mengulang request. Jika sesi berakhir, pengguna diarahkan ke login dan antrean produksi tetap tersimpan. API tiruan memakai access token saja.
 
 ### Semua perintah
 
@@ -66,12 +66,16 @@ Variabel lingkungan ditulis sebelum perintah, misalnya `MOCK_TOKEN_TTL=60 pnpm m
 | URL | Pola | Izin | Pertemuan |
 | --- | --- | --- | --- |
 | `/login` | UForm + Zod, error dari API, kembali ke `?redirect=` | publik | P05 |
+| `/masterdata/{machines,items,abnormalities,production-setups,defects,roles}` | Daftar, cari, filter status, serta tambah, ubah, dan nonaktifkan untuk Admin | `masterdata:read` | P05 |
+| `/masterdata/users` | Daftar dan kelola pengguna, NIK, peran, dan penugasan mesin | `user:read` | P05 |
 | `/masterdata/shifts` | **CRUD acuan**: daftar, cari, filter, paginasi, tambah/ubah, nonaktifkan, error 400/409 per field | `masterdata:read` | P05–P06 |
+| `/masterdata/machines/:id` | Detail relasi mesin–item dan form ubah yang dipakai bersama daftar mesin | `masterdata:read` | P03 |
+| `/latihan/counter` | Penghitung latihan dengan judul dari mesin yang dipilih di detail | `masterdata:read` | P03 |
 | `/contoh/antrean` | Start shift (REST), Shoot dan abnormality lewat Socket.IO dengan antrean `localStorage` | `production:operate` | P06–P07 |
 | `/plans/upload` | Unggah rencana bulanan dua langkah: pratinjau per baris, simpan terkunci bila ada baris bermasalah | `workorder:write` | P06 |
-| `/work-orders` | Daftar WO, badge status, aksi sesuai status dan izin, `ReasonModal` untuk tolak/batal, bentuk WO dari rencana | `workorder:read` | P06 |
+| `/work-orders` | Daftar WO, tambah draft manual, badge status, aksi sesuai status dan izin, `ReasonModal` untuk tolak/batal, bentuk WO dari rencana | `workorder:read` | P06 |
 | `/work-orders/1` | Detail WO dan riwayat status | `workorder:read` | P06 |
-| `/playground` | Operator Playground di layout kiosk: pilih WO, start shift, `join`, Shoot (ack), auto-shoot, finish shift | `production:operate` | P06–P07 |
+| `/playground` | Operator Playground di layout kiosk: pilih WO atau lanjutkan shift terbuka, start shift, Shoot dan auto-shoot lewat antrean, abnormality/break/dandori (`ReasonPicker`), input NG (`NgModal`), panel ringkasan, finish shift terkunci selama antrean belum kosong; `?debug=1` menampilkan panel debug | `production:operate` | P06–P07 |
 | `/andon/MC-01` | Keadaan penuh + perubahan realtime (`/andon`) di layout kiosk; `?debug=1` menampilkan latensi | `andon:read` | P09 |
 | `/contoh/grafik` | Galeri `ChartBase`: produktivitas, Pareto, downtime, Planning | login | P09–P10 |
 | `/analytics` | Filter bersama tersinkron URL, laporan produktivitas, KpiCard, ekspor xlsx | `analytics:read` | P10 |
@@ -125,11 +129,13 @@ src/
   components/
     ChartBase.vue     pembungkus grafik ECharts, ikut mode terang/gelap
     KpiCard.vue       kartu angka KPI dengan target dan arah perubahan
-    StatusBadge.vue   keadaan mesin: warna + ikon + teks
+    StatusBadge.vue   keadaan mesin: warna + ikon + teks, durasi berjalan dan "Menunggu server" (P07)
     DateRangeFilter.vue  pemilih rentang tanggal dengan preset, maksimal 92 hari
     ConnectionBadge.vue  penanda koneksi socket dan jumlah antrean
     UserMenu.vue      menu pengguna (tema, keluar)
     ReasonModal.vue   modal alasan wajib (tolak dan batalkan WO)
+    ReasonPicker.vue  pemilih jenis abnormality/dandori layar penuh (Playground)
+    NgModal.vue       input NG lewat REST; pesan 422 tampil apa adanya
   composables/
     useCrudList.js    daftar + paginasi + pencarian, tersinkron ke URL
     useEventQueue.js  antrean event Playground yang belum di-ack
@@ -153,6 +159,7 @@ src/
   utils/
     date.js           UTC → WIB, shift lintas tengah malam, tanggal produksi
     format.js         angka, persen dari pecahan, durasi, pcs
+    shiftSummary.js   ringkasan shift Playground (tampilan operator, bukan OEE resmi)
     formErrors.js     ApiError → error field UForm
     export.js         ekspor tabel ke xlsx
   App.vue             komponen akar
@@ -169,6 +176,7 @@ docs/
   KONTRAK-API.md      kontrak yang dipakai mock, dengan tanda asumsi
   KEPUTUSAN.md        keputusan saat membangun repo ini
   CATATAN-P06.md      untuk pemateri: kode PDF P06 → kode di starter ini
+  CATATAN-P07.md      untuk pemateri: kode PDF P07 → kode di starter ini
   contoh/             berkas rencana bulanan contoh (bersih dan bermasalah), salinan dari repo BE
   referensi-template/ komponen template asli sebagai bahan acuan
 ```

@@ -13,6 +13,7 @@ const colorMode = useColorMode()
 const appConfig = useAppConfig()
 const auth = useAuthStore()
 const router = useRouter()
+const toast = useToast()
 
 const colors = ['red', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'teal', 'cyan', 'sky', 'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose']
 const neutrals = ['slate', 'gray', 'zinc', 'neutral', 'stone', 'taupe', 'mauve', 'mist', 'olive']
@@ -26,8 +27,13 @@ const user = computed(() => ({
 }))
 
 async function onLogout() {
-  auth.logout()
-  await router.push('/login')
+  try {
+    await auth.logout()
+  } catch {
+    toast.add({ title: 'Sesi lokal berakhir. Server gagal mengonfirmasi logout.', color: 'error' })
+  } finally {
+    await router.push('/login')
+  }
 }
 
 const items = computed<DropdownMenuItem[][]>(() => ([[{
