@@ -963,6 +963,7 @@ async function main() {
       createdAt: now
     }
     db.get('sessionDefects').push(record).write()
+    andon.publishHourlyFor(session.machineId)
     res.status(201).json({ data: { ...record, ngTotal: ng + body.qty, defect: { id: defect.id, code: defect.code, name: defect.name } } })
   })
 

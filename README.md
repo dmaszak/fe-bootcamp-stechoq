@@ -76,7 +76,8 @@ Variabel lingkungan ditulis sebelum perintah, misalnya `MOCK_TOKEN_TTL=60 pnpm m
 | `/work-orders` | Daftar WO, tambah draft manual, badge status, aksi sesuai status dan izin, `ReasonModal` untuk tolak/batal, bentuk WO dari rencana | `workorder:read` | P06 |
 | `/work-orders/1` | Detail WO dan riwayat status | `workorder:read` | P06 |
 | `/playground` | Operator Playground di layout kiosk: pilih WO atau lanjutkan shift terbuka, start shift, Shoot dan auto-shoot lewat antrean, abnormality/break/dandori (`ReasonPicker`), input NG (`NgModal`), panel ringkasan, finish shift terkunci selama antrean belum kosong; `?debug=1` menampilkan panel debug | `production:operate` | P06–P07 |
-| `/andon/MC-01` | Keadaan penuh + perubahan realtime (`/andon`) di layout kiosk; `?debug=1` menampilkan latensi | `andon:read` | P09 |
+| `/andon/MC-01` | Layar Andon di layout kiosk: identitas produk, CT aktual vs rencana, output, status + abnormality, grafik Planning, tabel KPI per jam, total downtime, banner "Data tidak mutakhir"/"Simulator terputus", peringatan lini 30 detik; keadaan penuh lalu perubahan lewat `/andon`; `?debug=1` menampilkan latensi | `andon:read` | P09 |
+| `/latihan/grafik` | Pemanasan ECharts P09: bar chart reaktif, mode gelap, contoh grafik Planning | login | P09 |
 | `/contoh/grafik` | Galeri `ChartBase`: produktivitas, Pareto, downtime, Planning | login | P09–P10 |
 | `/analytics` | Filter bersama tersinkron URL, laporan produktivitas, KpiCard, ekspor xlsx | `analytics:read` | P10 |
 
@@ -129,6 +130,8 @@ src/
   components/
     ChartBase.vue     pembungkus grafik ECharts, ikut mode terang/gelap
     KpiCard.vue       kartu angka KPI dengan target dan arah perubahan
+    KioskClock.vue    jam WIB di bilah layout kiosk
+    andon/            LiveBanner (banner koneksi) dan HourlyTable (KPI per jam) layar Andon
     StatusBadge.vue   keadaan mesin: warna + ikon + teks, durasi berjalan dan "Menunggu server" (P07)
     DateRangeFilter.vue  pemilih rentang tanggal dengan preset, maksimal 92 hari
     ConnectionBadge.vue  penanda koneksi socket dan jumlah antrean
@@ -141,11 +144,13 @@ src/
     useEventQueue.js  antrean event Playground yang belum di-ack
     useSocket.js      status koneksi satu namespace, hook saat tersambung
     useSharedFilter.js  filter Analytics di Pinia + URL
+    usePlanningOption.js  opsi ECharts grafik Planning (segmen per baris, garis teiji)
   config/
     menu.js           menu sidebar dan izin yang dibutuhkan
     permissions.js    peta peran → izin (cadangan bila /auth/me tidak mengirim izin)
     machineStatus.js  keadaan mesin → label, warna, ikon
     machineActions.js matriks tombol Playground per keadaan mesin (isEnabled)
+    activityColors.js warna dan label jenis segmen Planning (produksi, dandori, break, idle, abnormality)
     workOrder.js      status WO, aksi yang sah per status dan izin (availableActions)
   layouts/
     default.vue       sidebar + konten; menu difilter per izin
@@ -155,11 +160,13 @@ src/
   router/
     guards.js         cek login dan izin sebelum pindah halaman
     flattenRoutes.js  agar setiap halaman memakai tepat satu layout
-  stores/             state global Pinia: auth, machineLive, sharedFilter
+  stores/             state global Pinia: auth, machineLive (layar Andon), sharedFilter;
+                      andonLive.js berisi applyChange dan latencyMs (fungsi murni, dites)
   utils/
     date.js           UTC → WIB, shift lintas tengah malam, tanggal produksi
     format.js         angka, persen dari pecahan, durasi, pcs
     shiftSummary.js   ringkasan shift Playground (tampilan operator, bukan OEE resmi)
+    andonView.js      warna CT dan baris tabel KPI per jam layar Andon
     formErrors.js     ApiError → error field UForm
     export.js         ekspor tabel ke xlsx
   App.vue             komponen akar
@@ -169,7 +176,7 @@ mock/
   server.cjs          REST /api/v1 (json-server) + Socket.IO di port 3000
   production.cjs      namespace /production: join, shoot, state
   monthlyPlans.cjs    membaca dan memvalidasi berkas rencana bulanan (.xlsx)
-  andon.cjs           namespace /andon: andon:subscribe, andon:change, alert:line
+  andon.cjs           namespace /andon: andon:subscribe (keadaan penuh), andon:change, alert:line; bentuk sama dengan BE P9
 tests/                tes unit Vitest untuk utils, error, antrean, dan store
 docs/
   KONVENSI.md         penamaan, struktur, commit, merge request
@@ -177,13 +184,14 @@ docs/
   KEPUTUSAN.md        keputusan saat membangun repo ini
   CATATAN-P06.md      untuk pemateri: kode PDF P06 → kode di starter ini
   CATATAN-P07.md      untuk pemateri: kode PDF P07 → kode di starter ini
+  CATATAN-P09.md      untuk pemateri: kode PDF P09 → kode di starter ini
   contoh/             berkas rencana bulanan contoh (bersih dan bermasalah), salinan dari repo BE
   referensi-template/ komponen template asli sebagai bahan acuan
 ```
 
 Beberapa hal yang perlu diketahui:
 
-- **Rute dari berkas.** `src/pages/index.vue` menjadi `/`, `src/pages/masterdata/items.vue` menjadi `/masterdata/items`, dan `src/pages/andon/[machine].vue` menjadi `/andon/MC-01`.
+- **Rute dari berkas.** `src/pages/index.vue` menjadi `/`, `src/pages/masterdata/items.vue` menjadi `/masterdata/items`, dan `src/pages/andon/[code].vue` menjadi `/andon/MC-01`.
 - **Meta halaman** diatur dari dalam halaman dengan `definePage()`. Argumennya harus berupa literal:
   ```js
   definePage({ meta: { permission: 'masterdata:read' } })      // butuh satu izin

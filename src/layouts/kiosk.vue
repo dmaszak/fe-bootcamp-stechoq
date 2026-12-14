@@ -1,7 +1,6 @@
 <script setup>
 import { useRoute } from 'vue-router'
-import { useNow } from '@vueuse/core'
-import { formatWib } from '../utils/date'
+import KioskClock from '../components/KioskClock.vue'
 
 // Layout layar penuh tanpa sidebar untuk Operator Playground dan Andon.
 // Dipakai lewat definePage({ meta: { layout: 'kiosk' } }).
@@ -19,9 +18,9 @@ import { formatWib } from '../utils/date'
 //   - tombol minimal size="xl" dengan tinggi sentuh ≥ 64 px (kelas min-h-16)
 //   - angka terbesar minimal 48 px pada layar 1080p (kelas text-5xl ke atas)
 //   - tidak ada konfirmasi berlapis; satu tekan = satu aksi
+//   - jam per detik ada di KioskClock, agar yang dirender ulang hanya jam
 
 const route = useRoute()
-const now = useNow({ interval: 1000 })
 </script>
 
 <template>
@@ -41,9 +40,7 @@ const now = useNow({ interval: 1000 })
       </div>
 
       <div class="flex flex-wrap items-center gap-6">
-        <span class="text-3xl font-semibold tabular-nums text-highlighted">
-          {{ formatWib(now, 'HH:mm:ss') }} <span class="text-lg text-muted">WIB</span>
-        </span>
+        <KioskClock class="text-2xl font-semibold text-highlighted" />
         <div id="kiosk-status" />
       </div>
     </header>

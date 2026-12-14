@@ -9,6 +9,7 @@
  * downtime sudah dikirim BE. Halaman ini hanya menyusun dan memformat.
  */
 import { useTemplateRef } from 'vue'
+import { ACTIVITY } from '../../config/activityColors'
 import { formatWib, hourLabel, wibToUtc } from '../../utils/date'
 import { formatNumber, formatPercent } from '../../utils/format'
 
@@ -141,14 +142,9 @@ const ROWS = [
   { key: 'actual', label: 'Realisasi' }
 ]
 
-// Jenis segmen dan warnanya. Warna ditulis tetap agar sama di mode terang dan gelap.
-const KINDS = {
-  production: { label: 'Produksi', color: '#22c55e' },
-  setup: { label: 'Setup', color: '#3b82f6' },
-  break: { label: 'Istirahat', color: '#a1a1aa' },
-  idle: { label: 'Menunggu', color: '#d4d4d8' },
-  abnormality: { label: 'Abnormality', color: '#ef4444' }
-}
+// Jenis segmen dan warnanya dari satu peta (config/activityColors.js), sama
+// dengan layar Andon dan grafik downtime P10
+const KINDS = ACTIVITY
 
 // Segmen dari BE selalu dalam UTC: { row, start, end, kind }, sama dengan
 // planning.segments pada keadaan penuh Andon. Di sini disusun dari jam WIB

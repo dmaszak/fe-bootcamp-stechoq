@@ -13,7 +13,7 @@ Repo ini mengikuti brief yang **diperbarui 8 Oktober 2026** (kontrak API, realti
 | 3 | Umur token terhadap panjang shift | 8 jam seperti modul BE; habis → login ulang, antrean `localStorage` tidak disentuh | Amel dan Zaky | `src/api/client.js`, `src/stores/auth.js` |
 | 4 | Field pada error 409 | Peta `code` → field di halaman (`CONFLICT_FIELDS` di `shifts.vue`) | Amel | `src/utils/formErrors.js`, halaman |
 | 5 | Endpoint nonaktifkan dan field shift | `PATCH /shifts/:id { isActive }`; field `id, name, startTime, endTime, breakMinutes, isActive` | Amel | `src/api/shifts.js` |
-| 6 | Bentuk keadaan penuh Andon dan nama field KPI per jam | Seperti contoh di `KONTRAK-API.md` bagian 8, camelCase | Shodik, paling lambat 30 Nov | `fromSnapshot()` di `src/stores/machineLive.js` |
+| 6 | ~~Bentuk keadaan penuh Andon dan nama field KPI per jam~~ | Ditetapkan BE P9 (`KONTRAK-API.md` bagian 8) | Shodik | `applyChange()` di `src/stores/andonLive.js` |
 | 7 | Event Change Part (2.9) | Tidak dibuat di starter repo | Bagus, paling lambat 16 Nov | `mock/production.cjs`, `useEventQueue` |
 | 8 | Pemilik ekspor spreadsheet | SheetJS di FE untuk data yang sudah dimuat | Rosa dan Safiar, sebelum P10 | `src/utils/export.js` |
 | 9 | Warna utama (`primary`) | Bawaan template: `green` dengan netral `zinc` | Tim desain (PM) | `vite.config.ts` → `ui.colors` |
@@ -110,6 +110,18 @@ Repo ini mengikuti brief yang **diperbarui 8 Oktober 2026** (kontrak API, realti
 67. **Setelah `INVALID_TRANSITION`, Playground mengirim `join` lagi** untuk mengambil keadaan server terkini (misalnya keadaan diubah dari Postman atau tablet lain), bukan hanya kembali ke keadaan terkonfirmasi lama.
 68. **Change part** ditampilkan nonaktif dengan label "belum tersedia" sampai BE tim memutuskan event-nya.
 69. **Mock mengikuti BE P7**: Shoot terlambat diterima bila jatuh di segmen RUNNING, `LATE_EVENT` hanya untuk event `state`, `INVALID_TRANSITION` membawa `details`, ack `join` dan sesi membawa `ng` dan `totals`, input NG membalas `ngTotal` dan `details.maxQty`.
+
+## P09 · Andon realtime (14 Des 2026)
+
+70. **Store `machineLive` menyimpan satu mesin**, mengikuti modul P09 (sebelumnya peta per kode mesin dengan `fromSnapshot`). Satu layar Andon menampilkan satu mesin; keadaan penuh disimpan apa adanya sehingga tidak ada lapisan pemetaan yang harus dijaga. Menggantikan keputusan #41: penanda koneksi kini `connected` di store, diisi pendengar socket store sendiri.
+71. **Store memakai `acquireSocket`/`releaseSocket`, bukan `getSocket().connect()` seperti di modul.** Penghitung pemakai di `realtime/socket.js` yang menentukan socket disambung ulang setelah refresh `TOKEN_EXPIRED`; tanpa acquire, layar kiosk berhenti tersambung setelah access token habis.
+72. **`stop(code)` membawa kode mesin.** Pindah `/andon/MC-01` → `/andon/MC-02` membuat halaman baru (RouterView kiosk ber-`key` path), dan `onUnmounted` halaman lama berjalan SETELAH halaman baru memanggil `watchMachine`. Tanpa kode, halaman lama memutus langganan halaman baru. Karena itu juga halaman membaca `route.params.code` sekali, bukan lewat `watch`.
+73. **`applyChange` `hourly` ikut menerapkan `downtimeSec`** bila dikirim BE, agar total downtime ikut segar tiap 5 menit selama abnormality berjalan.
+74. **Jam kiosk dipindah ke `KioskClock`** di layout kiosk (berlaku juga untuk Playground), bukan header terpisah di halaman Andon. Bilah kiosk sudah punya tempat judul (`#kiosk-title`) dan status.
+75. **`ChartBase` starter dipertahankan** (tema dibaca dari variabel CSS Nuxt UI), bukan versi modul yang memakai tema `dark` bawaan ECharts. Hasilnya sama: grafik ikut mode gelap, latar transparan, `autoresize`, dan `getDataURL`.
+76. **Tabel KPI per jam mengikuti modul BE P9** ("P9 · Layanan OEE & Kanal Realtime", 14 Des 2026): lima angka per jam (rencana, aktual, NG, dandori, line stop) ditambah OEE jam itu. `HourlyTable` menampilkan kolom Dandori dan Line stop (menit) dan memakai `insufficientData` dari BE untuk menampilkan `-`; sebelumnya `oee: null` yang menandai jam kosong. Nama kolom kontrak tetap `planQty`, `actualQty`, `ngQty` (di tabel BE `oee_hourly`: `plan`, `actual`, `ng`).
+77. **`hourly` membawa `planning`** dan `applyChange` menerapkannya bila ada: segmen idle (jeda > 2 × CT tanpa Shoot) baru terlihat tanpa menunggu perubahan `state`.
+78. **Performance tidak dibatasi 100%**, mengikuti rumus `computeOee` modul BE. Di awal jam pertama (waktu operasi beberapa detik) OEE per jam bisa jauh di atas 100%. Bila tim pemateri ingin batas atas, ubah di BE (`oee.calc.js`), bukan di FE (aturan emas: FE tidak menghitung KPI).
 
 ## Paket yang sengaja ditahan (pembaruan 25 Okt 2026)
 

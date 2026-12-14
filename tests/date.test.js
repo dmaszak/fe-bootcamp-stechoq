@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  formatJamWib,
   formatWib,
   hourLabel,
   isOvernight,
@@ -50,6 +51,14 @@ describe('hourLabel', () => {
   it('label jam dalam WIB', () => {
     expect(hourLabel('2026-10-06T00:00:00.000Z')).toBe('07:00')
     expect(hourLabel('2026-10-06T17:00:00.000Z')).toBe('00:00')
+  })
+})
+
+describe('formatJamWib', () => {
+  it('jam WIB dari ISO dan dari milidetik (nilai sumbu ECharts)', () => {
+    expect(formatJamWib('2026-12-14T15:00:00Z')).toBe('22:00')
+    expect(formatJamWib(Date.parse('2026-12-14T00:00:00Z'))).toBe('07:00')
+    expect(formatJamWib(null)).toBe('-')
   })
 })
 

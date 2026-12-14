@@ -68,6 +68,15 @@ export function productionDate(startedAtUtc) {
 }
 
 /**
+ * Jam dan menit WIB untuk grafik dan tabel Andon. Menerima string ISO,
+ * Date, atau milidetik (nilai sumbu waktu ECharts).
+ * Contoh: formatJamWib('2026-12-14T15:00:00Z') → '22:00'
+ */
+export function formatJamWib(value) {
+  return formatWib(value, 'HH:mm')
+}
+
+/**
  * Label kolom tabel KPI per jam, dalam WIB.
  * Contoh: hourLabel('2026-10-06T00:00:00.000Z') → '07:00'
  */

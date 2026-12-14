@@ -12,7 +12,7 @@ Kontrak antara FE dan BE yang dipakai starter repo ini dan ditiru persis oleh AP
 | Auth dan izin | `src/api/auth.js`, `src/stores/auth.js`, `src/config/permissions.js` | Amel (BE P5) | 2 Nov |
 | Masterdata (shift sebagai acuan) | `src/api/shifts.js` dan `src/api/<entitas>.js` | Amel | 2 Nov |
 | Event Playground | `src/composables/useEventQueue.js`, `src/api/shiftSessions.js` | Bagus | 16 Nov |
-| Keadaan penuh Andon | `fromSnapshot()` dan `applyAndonChange()` di `src/stores/machineLive.js` | Shodik | 30 Nov |
+| Keadaan penuh Andon | `applyChange()` di `src/stores/andonLive.js`, pemetaan di `src/pages/andon/[code].vue` | Shodik | ~~30 Nov~~ ditetapkan BE P9 |
 | Laporan Analytics | `src/api/reports.js` | Rosa dan Safiar | sebelum P10 |
 
 ---
@@ -232,49 +232,54 @@ Tabel transisi keadaan (final, sama dengan `STATE_RULES` BE P7 dan `NEXT_STATE` 
 
 ## 8. Namespace `/andon` (BE P9)
 
-Izin `andon:read`. Layar Andon login dengan akun berperan `Display`.
+Izin `andon:read` (Display, Supervisor, Admin). Layar Andon login dengan akun berperan `Display`. Ditetapkan BE P9; rincian di `docs/INTEGRASI-FE.md` repo BE.
 
 | Arah | Event | Payload |
 | --- | --- | --- |
-| klien → server | `andon:subscribe` | kode mesin (string), misalnya `'MC-01'`. Ack `{ ok: true, data: <keadaan penuh> }` **(asumsi bentuk ack)** |
-| server → klien | `andon:change` | `{ machineCode, type, ...nilai mutlak, serverTime }` **(asumsi nama `machineCode`)** |
-| server → klien | `alert:line` | `{ machineCode, abnormality: { id, code, name }, since, serverTime }` ke seluruh layar **(asumsi isi)** |
+| klien → server | `andon:subscribe` | kode mesin (string), misalnya `'MC-01'`. Ack sukses = **keadaan penuh di akar** (`{ ok: true, machine, ... }`, tanpa `data`). Ack gagal `{ ok: false, error: { code, message } }`: `MACHINE_NOT_FOUND`, `VALIDATION_ERROR` |
+| server → klien | `andon:change` | `{ machineCode, type, ...nilai mutlak, serverTime }` |
+| server → semua layar | `alert:line` | `{ machineCode, machineName, abnormalityCode, abnormalityName, since, serverTime }` saat abnormality baru dimulai di mesin mana pun |
 
 Jenis `andon:change`:
 
 | `type` | Isi |
 | --- | --- |
 | `cycle` | `{ output, lastCtSec, occurredAt }` |
-| `state` | `{ state, since }` |
-| `hourly` | `{ rows, downtimeSec }`, dikirim berkala (mock: tiap 60 detik). `downtimeSec` **(asumsi)**: tanpa ini downtime di layar hanya berubah saat subscribe ulang |
+| `state` | `{ state, since }`. Juga dikirim saat start shift (`RUNNING`), finish shift, dan WO dibatalkan saat berjalan (`IDLE`) |
+| `hourly` | `{ rows, downtimeSec, planning }`, dari cron 5 menit (mock: 60 detik) dan seketika setelah input NG |
 | `connection` | `{ isConnected }`: simulator Playground mesin itu tersambung atau tidak |
 
-- Latensi untuk mode debug = `serverTime − occurredAt` pada perubahan `cycle`. Target BE: kurang dari 2 detik.
+- Satu socket melanggan satu mesin. Subscribe ke mesin lain mengeluarkan socket dari room mesin sebelumnya.
+- `state` tidak membawa nama abnormality, total downtime, maupun WO baru. FE subscribe ulang setiap menerima `state` (jarang, jadi murah).
+- Room hilang saat koneksi putus. FE subscribe ulang di **setiap** event `connect`.
+- Latensi untuk mode debug = `serverTime − occurredAt` pada perubahan `cycle`. Target BE: kurang dari 2 detik (DoD #02).
 - Layar ditandai **tidak mutakhir** hanya saat socket layar terputus, bukan karena lama tidak ada perubahan (server hanya mengirim saat ada perubahan).
-- Saat menerima `connection` dengan `isConnected: true`, FE subscribe ulang untuk mengambil work order atau sesi yang mungkin baru, karena keduanya hanya ada di keadaan penuh **(asumsi perilaku; usulan ke BE: event perubahan sesi)**.
 
-### Keadaan penuh **(asumsi, tenggat BE 30 Nov)**
+### Keadaan penuh
 
-Pemetaannya dikumpulkan di `fromSnapshot()` (`src/stores/machineLive.js`).
+Disimpan apa adanya di `snapshot` store `machineLive`; perubahan diterapkan `applyChange()` (`src/stores/andonLive.js`).
 
 ```json
 {
-  "machine": { "code": "MC-01", "name": "Press 01" },
-  "workOrder": { "number": "PROD-20261201-0001", "partNumber": "P-001", "partName": "Cover A", "plannedCtSec": 30, "planQty": 800 },
-  "state": { "state": "RUNNING", "since": "2026-12-01T00:00:00.000Z" },
-  "output": 431, "lastCtSec": 31.2,
-  "abnormality": null,
-  "planning": { "segments": [{ "row": "actual", "start": "2026-12-01T00:00:00.000Z", "end": "2026-12-01T01:00:00.000Z", "kind": "production" }] },
-  "hourly": [{ "hourStart": "2026-12-01T00:00:00.000Z", "actual": 110, "plan": 120, "ng": 2, "setupSec": 0, "abnormalitySec": 300 }],
-  "downtimeSec": 1500,
+  "ok": true,
+  "machine": { "code": "MC-01", "name": "Press 01", "line": "Line A" },
+  "workOrder": { "number": "PROD-20261214-0003", "partNumber": "P-001", "partName": "Cover A", "plannedQty": 1200, "plannedCtSec": 12, "plannedDandoriMin": 30 },
+  "output": 431, "lastCtSec": 12.4,
+  "state": { "state": "RUNNING", "since": "2026-12-14T02:25:00.000Z", "abnormality": null },
   "isConnected": true,
-  "serverTime": "2026-12-01T03:35:10.000Z"
+  "downtimeSec": 900,
+  "hourly": [{ "hourStart": "2026-12-14T00:00:00.000Z", "planQty": 120, "actualQty": 90, "ngQty": 2, "setupSec": 0, "abnormalitySec": 360, "oee": 0.7333, "availability": 0.9, "performance": 0.8333, "quality": 0.9778, "insufficientData": false }],
+  "planning": { "teiji": "2026-12-14T08:00:00.000Z", "segments": [{ "row": "actual", "start": "2026-12-14T02:25:00.000Z", "kind": "production" }] },
+  "serverTime": "2026-12-14T03:10:00.000Z"
 }
 ```
 
-- `workOrder` bernilai `null` dan `state.state` bernilai `IDLE` bila mesin tidak punya sesi terbuka.
-- `abnormality` saat `STOP`: `{ id, code, name, since }`.
-- `planning.segments[].row`: `monthly`, `daily`, `actual`. `kind`: `production`, `setup`, `break`, `idle`, `abnormality`. Waktu dalam UTC.
+- `workOrder` bernilai `null`, `state.state` bernilai `IDLE`, angka 0, tabel dan grafik kosong bila mesin tidak punya sesi berjalan (layar: "Mesin idle").
+- `state.abnormality` saat `STOP`: `{ id, code, name, since }`; selain itu `null`.
+- `hourly[]`: lima angka per jam dari modul BE P9: `planQty` (rencana), `actualQty`, `ngQty`, `setupSec` (dandori), `abnormalitySec` (line stop), ditambah OEE jam itu. Rasio berupa **pecahan**; `insufficientData: true` = ada pembagi nol (misalnya jam tanpa Shoot), rasionya 0 dan FE menampilkan `-`. Performance tidak dibatasi 100% (rumus modul), jadi awal jam pertama bisa menampilkan angka besar.
+- Rencana per jam = (detik kerja sesi di jam itu − break di jam itu) ÷ CT rencana, dibulatkan ke bawah. Tabel dimulai dari jam start shift.
+- `downtimeSec`: abnormality + dandori + kelebihan break di atas jadwal shift, termasuk jeda yang belum selesai.
+- `planning.segments[]`: `row` `monthly` | `daily` | `actual`; `kind` `production` | `setup` | `break` | `idle` | `abnormality`; waktu UTC. Segmen realisasi yang masih berjalan **tidak punya `end`**. `teiji` = akhir jam shift, `null` bila jam shift tidak berlaku.
 
 ## 9. Laporan Analytics (BE P10)
 
@@ -321,7 +326,7 @@ Dibawa ke BE sebelum P04, 2 Nov (sama dengan butir 2–8 di `docs/KEPUTUSAN.md`)
 2. Umur token 8 jam terhadap panjang shift: apa yang terjadi bila token habis di tengah shift? FE: login ulang tanpa kehilangan antrean. (Amel dan Zaky)
 3. Apakah error 409 bisa menyebut field (misalnya `details: { field: 'name' }`)? (Amel)
 4. Endpoint nonaktifkan dan field shift final. (Amel)
-5. Bentuk keadaan penuh Andon, bentuk ack `andon:subscribe`, nama field KPI per jam, dan perubahan sesi/WO di `/andon`. (Shodik, paling lambat 30 Nov)
+5. ~~Bentuk keadaan penuh Andon, bentuk ack `andon:subscribe`, nama field KPI per jam, dan perubahan sesi/WO di `/andon`. (Shodik, paling lambat 30 Nov)~~ Terjawab BE P9: bagian 8; perubahan sesi/WO dikirim sebagai `state`.
 6. Event Change Part (2.9): belum dibuat di starter repo. (Bagus, paling lambat 16 Nov)
 7. Ekspor spreadsheet di FE (SheetJS) atau BE? (Rosa dan Safiar, sebelum P10)
 8. ~~Cara Playground melanjutkan sesi terbuka setelah dimuat ulang.~~ Terjawab BE P6: `GET /shift-sessions?open=true`, `GET /shift-sessions/:id`, dan `details.shiftSessionId` pada `MACHINE_BUSY`; ack `join` membawa `output`, `state`, `since`.

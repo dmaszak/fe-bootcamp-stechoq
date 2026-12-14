@@ -272,7 +272,13 @@ module.exports = function setupProduction({ io, db, auth, andon, connectedMachin
     const code = machineById(session.machineId).code
     andon.emitChange(code, { type: 'state', state: next, since: at })
     if (event === 'ABNORMALITY_START') {
-      andon.alertLine({ machineCode: code, abnormality: { id: abnormality.id, code: abnormality.code, name: abnormality.name }, since: at })
+      andon.alertLine({
+        machineCode: code,
+        machineName: machineById(session.machineId).name,
+        abnormalityCode: abnormality.code,
+        abnormalityName: abnormality.name,
+        since: at
+      })
     }
     return { ok: true, state: next, since: at }
   }

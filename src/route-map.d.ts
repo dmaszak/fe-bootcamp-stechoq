@@ -52,11 +52,11 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
-    '/andon/[machine]': RouteRecordInfo<
-      '/andon/[machine]',
-      '/andon/:machine',
-      { machine: ParamValue<true> },
-      { machine: ParamValue<false> },
+    '/andon/[code]': RouteRecordInfo<
+      '/andon/[code]',
+      '/andon/:code',
+      { code: ParamValue<true> },
+      { code: ParamValue<false> },
       | never
     >,
     '/contoh/antrean': RouteRecordInfo<
@@ -83,6 +83,13 @@ declare module 'vue-router/auto-routes' {
     '/latihan/counter': RouteRecordInfo<
       '/latihan/counter',
       '/latihan/counter',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    '/latihan/grafik': RouteRecordInfo<
+      '/latihan/grafik',
+      '/latihan/grafik',
       Record<never, never>,
       Record<never, never>,
       | never
@@ -222,13 +229,13 @@ declare module 'vue-router/auto-routes' {
       pathParamNames:
         | never
     }
-    'src/pages/andon/[machine].vue': {
+    'src/pages/andon/[code].vue': {
       routes:
-        | '/andon/[machine]'
+        | '/andon/[code]'
       views:
         | never
       pathParamNames:
-        | 'machine'
+        | 'code'
     }
     'src/pages/contoh/antrean.vue': {
       routes:
@@ -257,6 +264,14 @@ declare module 'vue-router/auto-routes' {
     'src/pages/latihan/counter.vue': {
       routes:
         | '/latihan/counter'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/latihan/grafik.vue': {
+      routes:
+        | '/latihan/grafik'
       views:
         | never
       pathParamNames:

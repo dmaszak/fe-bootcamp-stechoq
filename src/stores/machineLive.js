@@ -1,135 +1,116 @@
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { defineStore } from 'pinia'
+import { ApiError, fromAck } from '../api/errors'
+import { acquireSocket, getSocket, releaseSocket } from '../realtime/socket'
+import { applyChange, latencyMs } from './andonLive'
 
 /*
- * Keadaan realtime layar Andon, dikelompokkan per kode mesin:
- *   machines['MC-01'] = { state, output, workOrder, ..., lastUpdatedAt, latencyMs }
+ * Keadaan realtime satu layar Andon (P09). Satu store yang berlangganan ke
+ * /andon, menerapkan perubahan, dan tahu kapan datanya bisa dipercaya.
  *
- *   ack andon:subscribe → setSnapshot: MENGGANTI seluruh keadaan mesin
- *   event andon:change  → applyChange: menerapkan satu perubahan sesuai `type`
+ *   watchMachine('MC-01') → andon:subscribe → ack berisi keadaan penuh (snapshot)
+ *   andon:change          → applyChange (nilai mutlak, lihat stores/andonLive.js)
+ *   alert:line            → alert (abnormality baru di mesin mana pun)
  *
- * Semua nilai dari server bersifat mutlak (misalnya output = 431, bukan +1),
- * jadi perubahan yang tertinggal atau datang dua kali tidak merusak angka.
- * FE tidak menghitung KPI apa pun; nilai hanya disimpan lalu diformat.
+ * Dua penanda yang berbeda:
+ *   connected = false             layar terputus dari server: "Data tidak mutakhir"
+ *   snapshot.isConnected = false  Playground mesin ini terputus: "Simulator terputus"
+ * Lama tidak ada pesan BUKAN tanda data basi: server hanya mengirim saat ada
+ * perubahan, dan mesin yang break bisa diam 60 menit.
  *
- * Fungsi murni fromSnapshot dan applyAndonChange diekspor agar bisa diuji
- * Vitest tanpa Pinia.
+ * Pendengar socket dipasang sekali saat store dibuat. Koneksi memakai
+ * realtime/socket.js (acquire/release), sehingga TOKEN_EXPIRED tetap
+ * di-refresh lalu disambung ulang seperti di Playground.
  */
-
-/**
- * Pemetaan keadaan penuh dari BE ke bentuk yang dipakai halaman.
- * Bentuk keadaan penuh belum ditetapkan BE (lihat docs/KONTRAK-API.md):
- * bila berbeda, cukup fungsi ini yang diubah.
- */
-export function fromSnapshot(snapshot) {
-  return {
-    machine: snapshot.machine,
-    workOrder: snapshot.workOrder ?? null,
-    state: snapshot.state?.state ?? 'IDLE',
-    since: snapshot.state?.since ?? null,
-    output: snapshot.output ?? 0,
-    lastCtSec: snapshot.lastCtSec ?? null,
-    abnormality: snapshot.abnormality ?? null,
-    planningSegments: snapshot.planning?.segments ?? [],
-    hourly: snapshot.hourly ?? [],
-    downtimeSec: snapshot.downtimeSec ?? null,
-    // Simulator Playground mesin ini tersambung ke server atau tidak
-    isConnected: snapshot.isConnected ?? false,
-    lastUpdatedAt: snapshot.serverTime ?? null,
-    latencyMs: null
-  }
-}
-
-/**
- * Menerapkan satu andon:change ke keadaan mesin dan mengembalikan objek BARU
- * (keadaan lama tidak diubah). Perubahan sebelum keadaan penuh diterima
- * diabaikan karena belum ada dasar untuk diterapkan.
- */
-export function applyAndonChange(current, change) {
-  if (!current) return current
-
-  const next = { ...current, lastUpdatedAt: change.serverTime ?? current.lastUpdatedAt }
-
-  switch (change.type) {
-    case 'cycle':
-      // Latensi = waktu server menyiarkan − waktu tombol Shoot ditekan.
-      // Bukti target BE: layar berubah kurang dari 2 detik setelah Shoot.
-      return {
-        ...next,
-        output: change.output,
-        lastCtSec: change.lastCtSec,
-        latencyMs: change.serverTime && change.occurredAt ? Date.parse(change.serverTime) - Date.parse(change.occurredAt) : null
-      }
-    case 'state':
-      return {
-        ...next,
-        state: change.state,
-        since: change.since,
-        // Abnormality hanya berlaku saat mesin berhenti
-        abnormality: change.state === 'STOP' ? current.abnormality : null
-      }
-    case 'hourly':
-      return { ...next, hourly: change.rows, downtimeSec: change.downtimeSec ?? current.downtimeSec }
-    case 'connection':
-      return { ...next, isConnected: change.isConnected }
-    default:
-      // Jenis perubahan yang belum dikenal: abaikan, jangan merusak keadaan
-      return current
-  }
-}
-
 export const useMachineLiveStore = defineStore('machineLive', () => {
-  /** @type {import('vue').Ref<Record<string, ReturnType<typeof fromSnapshot>>>} */
-  const machines = ref({})
-  // Socket layar ini ke /andon tersambung atau tidak (diisi halaman dari useSocket)
-  const screenConnected = ref(false)
+  const snapshot = ref(null)
+  const connected = ref(false) // layar tersambung ke server
+  const lastUpdatedAt = ref(null)
+  const lastLatencyMs = ref(null)
+  const alert = ref(null)
+  /** @type {import('vue').Ref<ApiError | null>} */
+  const error = ref(null)
+  // Bukan ref: tidak ditampilkan, hanya dipakai saat berlangganan
+  let code = null
+  let acquired = false
+  const socket = getSocket('/andon')
 
-  // Dua penanda yang berbeda:
-  //   isStale           layar terputus dari server, angka di layar mungkin basi
-  //   simulatorOffline  layar tersambung, tetapi Playground mesin itu terputus
-  // Lama tidak ada perubahan BUKAN tanda data basi: server hanya mengirim saat
-  // ada perubahan, dan mesin bisa diam lama (misalnya istirahat).
-  const isStale = computed(() => !screenConnected.value)
-
-  function isSimulatorOffline(code) {
-    return getMachine(code)?.isConnected === false
+  async function subscribe() {
+    const requested = code
+    try {
+      const res = await socket.timeout(5000).emitWithAck('andon:subscribe', requested)
+      if (requested !== code) return // layar sudah pindah mesin selama menunggu ack
+      if (res.ok === false) { // misalnya MACHINE_NOT_FOUND
+        error.value = fromAck(res)
+        return
+      }
+      snapshot.value = res
+      error.value = null
+      lastUpdatedAt.value = res.serverTime ?? new Date().toISOString()
+    } catch {
+      // Ack tidak datang dalam 5 detik; event connect berikutnya berlangganan ulang
+    }
   }
 
-  function setScreenConnected(value) {
-    screenConnected.value = value
+  // Room di server hilang saat koneksi putus, jadi berlangganan ulang di
+  // SETIAP connect (termasuk sambung ulang otomatis). Keadaan penuh yang
+  // diterima memperbaiki semua perubahan yang terlewat selama putus.
+  socket.on('connect', () => {
+    connected.value = true
+    if (code) subscribe()
+  })
+  socket.on('disconnect', () => {
+    connected.value = false
+  })
+  socket.on('connect_error', (err) => {
+    // Akun tanpa andon:read; kegagalan jaringan biasa dicoba ulang Socket.IO
+    if (err.message === 'FORBIDDEN') error.value = new ApiError({ code: 'FORBIDDEN' })
+  })
+
+  socket.on('andon:change', (change) => {
+    // Sisa perubahan mesin sebelumnya saat layar berpindah mesin
+    if (change.machineCode && snapshot.value && change.machineCode !== snapshot.value.machine.code) return
+    snapshot.value = applyChange(snapshot.value, change)
+    lastUpdatedAt.value = change.serverTime ?? lastUpdatedAt.value
+    // Perubahan tanpa waktu Shoot (misalnya hourly) tidak menghapus angka terakhir
+    lastLatencyMs.value = latencyMs(change) ?? lastLatencyMs.value
+    // Perubahan state tidak membawa nama abnormality, total downtime, dan WO
+    // baru (start/finish shift); minta keadaan penuh lagi. Jarang terjadi,
+    // jadi murah.
+    if (change.type === 'state') subscribe()
+  })
+
+  socket.on('alert:line', (payload) => {
+    alert.value = payload
+  })
+
+  function watchMachine(machineCode) {
+    code = machineCode
+    // Dikosongkan dulu, agar layar MC-02 tidak sempat menampilkan data MC-01
+    snapshot.value = null
+    error.value = null
+    lastLatencyMs.value = null
+    if (!acquired) {
+      acquired = true
+      acquireSocket('/andon') // menyambung bila belum; subscribe di event connect
+    }
+    if (socket.connected) subscribe()
   }
 
-  function getMachine(code) {
-    return machines.value[code] ?? null
+  /**
+   * Halaman Andon ditinggalkan: koneksi diputus agar peramban tidak terus
+   * menerima data mesin yang tidak dilihat. `machineCode` mencegah halaman
+   * lama (MC-01) memutus langganan halaman baru (MC-02): onUnmounted halaman
+   * lama berjalan SETELAH halaman baru memanggil watchMachine.
+   */
+  function stop(machineCode = code) {
+    if (machineCode !== code) return
+    code = null
+    if (acquired) {
+      acquired = false
+      releaseSocket('/andon')
+    }
   }
 
-  // Setiap perubahan membuat objek baru (tanpa mutasi), sehingga mudah
-  // dilacak di Vue DevTools dan tidak ada data lama yang ikut berubah
-  function setSnapshot(code, snapshot) {
-    machines.value = { ...machines.value, [code]: fromSnapshot(snapshot) }
-  }
-
-  function applyChange(code, change) {
-    const current = getMachine(code)
-    const next = applyAndonChange(current, change)
-    if (next !== current) machines.value = { ...machines.value, [code]: next }
-  }
-
-  /** Abnormality dari alert:line, supaya nama abnormality tampil di layar. */
-  function setAbnormality(code, abnormality) {
-    const current = getMachine(code)
-    if (current) machines.value = { ...machines.value, [code]: { ...current, abnormality } }
-  }
-
-  return {
-    machines,
-    screenConnected,
-    isStale,
-    getMachine,
-    isSimulatorOffline,
-    setScreenConnected,
-    setSnapshot,
-    applyChange,
-    setAbnormality
-  }
+  return { snapshot, connected, lastUpdatedAt, lastLatencyMs, alert, error, watchMachine, stop }
 })
