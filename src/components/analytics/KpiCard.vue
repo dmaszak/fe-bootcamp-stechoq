@@ -13,7 +13,7 @@
  *   <KpiCard label="Downtime" :value="1500" :delta="-300" :higher-is-better="false" :formatter="formatDuration" />
  */
 import { computed } from 'vue'
-import { formatNumber } from '../utils/format'
+import { formatNumber } from '../../utils/format'
 
 const props = defineProps({
   label: { type: String, required: true },

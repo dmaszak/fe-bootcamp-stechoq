@@ -45,6 +45,34 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
+    '/analytics/defects': RouteRecordInfo<
+      '/analytics/defects',
+      '/analytics/defects',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    '/analytics/downtime': RouteRecordInfo<
+      '/analytics/downtime',
+      '/analytics/downtime',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    '/analytics/oee': RouteRecordInfo<
+      '/analytics/oee',
+      '/analytics/oee',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    '/analytics/productivity': RouteRecordInfo<
+      '/analytics/productivity',
+      '/analytics/productivity',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
     '/andon/': RouteRecordInfo<
       '/andon/',
       '/andon',
@@ -216,6 +244,38 @@ declare module 'vue-router/auto-routes' {
     'src/pages/analytics/index.vue': {
       routes:
         | '/analytics/'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/analytics/defects.vue': {
+      routes:
+        | '/analytics/defects'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/analytics/downtime.vue': {
+      routes:
+        | '/analytics/downtime'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/analytics/oee.vue': {
+      routes:
+        | '/analytics/oee'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/analytics/productivity.vue': {
+      routes:
+        | '/analytics/productivity'
       views:
         | never
       pathParamNames:

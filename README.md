@@ -79,7 +79,8 @@ Variabel lingkungan ditulis sebelum perintah, misalnya `MOCK_TOKEN_TTL=60 pnpm m
 | `/andon/MC-01` | Layar Andon di layout kiosk: identitas produk, CT aktual vs rencana, output, status + abnormality, grafik Planning, tabel KPI per jam, total downtime, banner "Data tidak mutakhir"/"Simulator terputus", peringatan lini 30 detik; keadaan penuh lalu perubahan lewat `/andon`; `?debug=1` menampilkan latensi | `andon:read` | P09 |
 | `/latihan/grafik` | Pemanasan ECharts P09: bar chart reaktif, mode gelap, contoh grafik Planning | login | P09 |
 | `/contoh/grafik` | Galeri `ChartBase`: produktivitas, Pareto, downtime, Planning | login | P09–P10 |
-| `/analytics` | Filter bersama tersinkron URL, laporan produktivitas, KpiCard, ekspor xlsx | `analytics:read` | P10 |
+| `/analytics` | Pintu masuk empat laporan analitik | `analytics:read` | P10 |
+| `/analytics/productivity`, `/defects`, `/downtime`, `/oee` | Filter bersama tersinkron URL (+ store), KpiCard, grafik dengan drill-down (USlideover berhalaman), rincian OEE per sesi, unduh PNG dan Excel | `analytics:read` | P10 |
 
 Cara menguji antrean dan Andon bersamaan: login sebagai `operator@contoh.id` dan buka `/contoh/antrean`, lalu buka `/andon/MC-01?debug=1` di **jendela penyamaran (incognito)** dengan akun `display@contoh.id`. Jendela biasa tidak bisa dipakai karena token disimpan di `localStorage` dan berlaku untuk semua tab.
 
@@ -177,6 +178,7 @@ mock/
   production.cjs      namespace /production: join, shoot, state
   monthlyPlans.cjs    membaca dan memvalidasi berkas rencana bulanan (.xlsx)
   andon.cjs           namespace /andon: andon:subscribe (keadaan penuh), andon:change, alert:line; bentuk sama dengan BE P9
+  reports.cjs         laporan /reports/* P10 (produktivitas, defect, downtime, OEE + drill-down), data acak stabil
 tests/                tes unit Vitest untuk utils, error, antrean, dan store
 docs/
   KONVENSI.md         penamaan, struktur, commit, merge request
@@ -185,6 +187,7 @@ docs/
   CATATAN-P06.md      untuk pemateri: kode PDF P06 → kode di starter ini
   CATATAN-P07.md      untuk pemateri: kode PDF P07 → kode di starter ini
   CATATAN-P09.md      untuk pemateri: kode PDF P09 → kode di starter ini
+  CATATAN-P10.md      untuk pemateri: kode PDF P10 → kode di starter ini
   contoh/             berkas rencana bulanan contoh (bersih dan bermasalah), salinan dari repo BE
   referensi-template/ komponen template asli sebagai bahan acuan
 ```

@@ -5,6 +5,7 @@
  *   - REST di /api/v1: json-server 0.17.4 sebagai modul, ditambah login JWT,
  *     pemeriksaan izin, amplop { data, meta }, dan error { error: { code, message, details } }
  *   - Socket.IO namespace /production (mock/production.cjs) dan /andon (mock/andon.cjs)
+ *   - laporan Production Analytics /reports/* (mock/reports.cjs)
  *
  * Variabel lingkungan (semuanya opsional):
  *   MOCK_PORT=3001       port API tiruan (bawaan 3000)
@@ -27,6 +28,7 @@ const multer = require('multer')
 const { FileError, readRows, validateRows } = require('./monthlyPlans.cjs')
 const setupProduction = require('./production.cjs')
 const setupAndon = require('./andon.cjs')
+const setupReports = require('./reports.cjs')
 
 // Sama dengan port BE. MOCK_PORT hanya untuk menjalankan mock berdampingan dengan BE lokal.
 const PORT = Number(process.env.MOCK_PORT ?? 3000)
@@ -195,102 +197,8 @@ function shiftConflict(shift, selfId) {
   return null
 }
 
-// ---------------------------------------------------------------------------
-// Laporan tiruan
-// ---------------------------------------------------------------------------
-
+// Pola tanggal YYYY-MM-DD; laporan tiruan ada di mock/reports.cjs
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
-const MAX_RANGE_DAYS = 92
-
-function parseIds(value) {
-  if (value === undefined || value === '') return []
-  return String(value).split(',').map(Number)
-}
-
-function parseReportFilter(query) {
-  const { from, to, groupBy = 'day' } = query
-  if (!DATE_PATTERN.test(from ?? '') || !DATE_PATTERN.test(to ?? '')) {
-    return { error: 'Parameter from dan to wajib berformat YYYY-MM-DD' }
-  }
-  const days = (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1
-  if (Number.isNaN(days) || days < 1) return { error: 'Tanggal akhir tidak boleh sebelum tanggal awal' }
-  if (days > MAX_RANGE_DAYS) return { error: `Rentang tanggal maksimal ${MAX_RANGE_DAYS} hari` }
-  if (!['day', 'shift'].includes(groupBy)) return { error: 'groupBy harus day atau shift' }
-
-  const filter = {
-    from,
-    to,
-    machineIds: parseIds(query.machineIds),
-    shiftIds: parseIds(query.shiftIds),
-    itemIds: parseIds(query.itemIds),
-    groupBy
-  }
-  if ([...filter.machineIds, ...filter.shiftIds, ...filter.itemIds].some(id => !Number.isInteger(id))) {
-    return { error: 'ID pada machineIds, shiftIds, dan itemIds harus angka dipisah koma' }
-  }
-  return { filter }
-}
-
-// Angka acak yang selalu sama untuk masukan yang sama, agar laporan stabil
-function seeded(text) {
-  let hash = 0
-  for (const char of text) hash = (hash * 31 + char.charCodeAt(0)) % 100_003
-  return hash
-}
-
-function productivityRow(key, scale) {
-  const seed = seeded(key)
-  // Hari Minggu tanpa produksi: rasio tidak bisa dihitung
-  if (new Date(`${key.slice(0, 10)}T00:00:00Z`).getUTCDay() === 0) {
-    return { planQty: 0, output: 0, okQty: 0, ngQty: 0, okRatio: null, achievementRatio: null, insufficientData: true }
-  }
-  const planQty = Math.round(2400 * scale)
-  const output = Math.round((1900 + (seed % 600)) * scale)
-  const ngQty = Math.round((seed % 45) * scale)
-  return {
-    planQty,
-    output,
-    okQty: output - ngQty,
-    ngQty,
-    okRatio: (output - ngQty) / output,
-    achievementRatio: output / planQty,
-    insufficientData: false
-  }
-}
-
-function sumRows(rows) {
-  const total = rows.reduce((sum, row) => ({
-    planQty: sum.planQty + row.planQty,
-    output: sum.output + row.output,
-    okQty: sum.okQty + row.okQty,
-    ngQty: sum.ngQty + row.ngQty
-  }), { planQty: 0, output: 0, okQty: 0, ngQty: 0 })
-  const insufficientData = total.output === 0
-  return {
-    ...total,
-    okRatio: insufficientData ? null : total.okQty / total.output,
-    achievementRatio: total.planQty === 0 ? null : total.output / total.planQty,
-    insufficientData
-  }
-}
-
-function productivityReport(filter) {
-  const machineCount = filter.machineIds.length || db.get('machines').filter({ isActive: true }).size().value()
-  const shifts = db.get('shifts').filter(shift => shift.isActive && (filter.shiftIds.length === 0 || filter.shiftIds.includes(shift.id))).value()
-  const series = []
-
-  for (let time = Date.parse(filter.from); time <= Date.parse(filter.to); time += 86_400_000) {
-    const date = new Date(time).toISOString().slice(0, 10)
-    if (filter.groupBy === 'day') {
-      series.push({ productionDate: date, ...productivityRow(date, machineCount) })
-    } else {
-      for (const shift of shifts) {
-        series.push({ productionDate: date, shiftId: shift.id, shiftName: shift.name, ...productivityRow(`${date}-${shift.id}`, machineCount / 2) })
-      }
-    }
-  }
-  return { summary: sumRows(series), series }
-}
 
 // ---------------------------------------------------------------------------
 // Work order: bentuk data dan perpindahan status
@@ -971,14 +879,8 @@ async function main() {
   // Laporan
   // -------------------------------------------------------------------------
 
-  api.get('/reports/productivity', requirePermission('analytics:read'), (req, res) => {
-    const { filter, error } = parseReportFilter(req.query)
-    if (error) return sendError(res, 400, 'INVALID_FILTER', error)
-    res.json({
-      data: productivityReport(filter),
-      meta: { filter, generatedAt: new Date().toISOString() }
-    })
-  })
+  // Semua endpoint /reports (P10) ada di mock/reports.cjs
+  setupReports({ api, db, requirePermission, sendError })
 
   // -------------------------------------------------------------------------
   // Masterdata generik lewat json-server

@@ -11,7 +11,16 @@ export const menuItems = [
   { label: 'Work order', icon: 'i-lucide-clipboard-list', to: '/work-orders', permission: 'workorder:read' },
   { label: 'Rencana bulanan', icon: 'i-lucide-calendar-range', to: '/plans/upload', permission: 'workorder:write' },
   { label: 'Andon', icon: 'i-lucide-monitor', to: '/andon', permission: 'andon:read' },
-  { label: 'Analitik', icon: 'i-lucide-chart-column', to: '/analytics', permission: 'analytics:read' },
+  {
+    label: 'Analitik',
+    icon: 'i-lucide-chart-column',
+    children: [
+      { label: 'Produktivitas', to: '/analytics/productivity', permission: 'analytics:read' },
+      { label: 'Pareto defect', to: '/analytics/defects', permission: 'analytics:read' },
+      { label: 'Downtime', to: '/analytics/downtime', permission: 'analytics:read' },
+      { label: 'OEE', to: '/analytics/oee', permission: 'analytics:read' }
+    ]
+  },
   {
     label: 'Masterdata',
     icon: 'i-lucide-database',

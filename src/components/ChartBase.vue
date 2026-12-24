@@ -5,6 +5,7 @@
  *
  * Contoh:
  *   <ChartBase :option="option" :loading="loading" height="400px" />
+ *   <ChartBase ref="chart" :option="option" @click="onBarClick" />
  *
  * Referensi option: https://echarts.apache.org/en/option.html
  */
@@ -39,6 +40,10 @@ use([
   ToolboxComponent,
   DatasetComponent
 ])
+
+// Klik pada batang/titik diteruskan ke halaman (drill-down). Parameter
+// berisi seriesName, name (kategori sumbu x), dataIndex, dan value.
+const emit = defineEmits(['click'])
 
 defineProps({
   option: { type: Object, required: true },
@@ -136,6 +141,7 @@ defineExpose({
       :loading="loading"
       :loading-options="{ text: 'Memuat…', maskColor: 'transparent' }"
       autoresize
+      @click="params => emit('click', params)"
     />
   </div>
 </template>

@@ -3,35 +3,19 @@
  * Pemilih rentang tanggal dengan preset, diadaptasi dari HomeDateRangePicker
  * template (docs/referensi-template/HomeDateRangePicker.vue).
  *
- * v-model berisi tanggal produksi WIB dalam format 'yyyy-MM-dd', dengan
- * nama yang sama dengan parameter laporan BE:
+ * v-model berisi tanggal produksi WIB 'YYYY-MM-DD' dengan nama yang sama
+ * dengan parameter laporan BE:
  *   <DateRangeFilter v-model="range" />   // range = { from: '2026-10-01', to: '2026-10-07' }
- * Format string dipilih agar mudah disimpan di query URL dan dikirim ke API.
  *
- * BE menolak rentang lebih dari 92 hari (400 INVALID_FILTER), jadi rentang
- * seperti itu sudah ditolak di sini sebelum API dipanggil.
+ * Preset dan batas 92 hari memakai utils/reportFilter.js, jadi aturannya
+ * sama dengan validasi filter sebelum API dipanggil.
  */
 import { computed, ref, watch } from 'vue'
-import { DateFormatter, parseDate, startOfMonth, today } from '@internationalized/date'
-import { TIMEZONE } from '../utils/date'
+import { parseDate } from '@internationalized/date'
+import { formatDateOnly, todayWib } from '../../utils/date'
+import { daysBetween, MAX_DAYS, PRESETS, presetRange } from '../../utils/reportFilter'
 
 const model = defineModel({ type: Object, required: true })
-
-const MAX_DAYS = 92
-
-const formatter = new DateFormatter('id-ID', { dateStyle: 'medium', timeZone: TIMEZONE })
-
-// Preset dihitung saat diklik agar "hari ini" selalu tanggal terkini di WIB
-const presets = [
-  { label: 'Hari ini', range: () => ({ start: today(TIMEZONE), end: today(TIMEZONE) }) },
-  { label: '7 hari terakhir', range: () => ({ start: today(TIMEZONE).subtract({ days: 6 }), end: today(TIMEZONE) }) },
-  { label: '30 hari terakhir', range: () => ({ start: today(TIMEZONE).subtract({ days: 29 }), end: today(TIMEZONE) }) },
-  { label: 'Bulan ini', range: () => ({ start: startOfMonth(today(TIMEZONE)), end: today(TIMEZONE) }) }
-]
-
-function toModel(range) {
-  return { from: range.start.toString(), to: range.end.toString() }
-}
 
 // UCalendar memakai objek CalendarDate dengan { start, end }. Saat memilih
 // rentang, klik pertama hanya mengisi `start`. Pilihan setengah jadi ini
@@ -51,31 +35,32 @@ function onCalendarUpdate(value) {
   rangeError.value = ''
   if (!value?.start || !value?.end) return
 
-  // compare() menghasilkan selisih hari; +1 karena kedua ujung ikut dihitung
-  if (value.end.compare(value.start) + 1 > MAX_DAYS) {
+  const range = { from: value.start.toString(), to: value.end.toString() }
+  if (daysBetween(range.from, range.to) > MAX_DAYS) {
     rangeError.value = `Rentang maksimal ${MAX_DAYS} hari`
     return
   }
-  model.value = toModel(value)
+  model.value = range
 }
 
+// Preset dihitung saat diklik agar "hari ini" selalu tanggal terkini di WIB
 function selectPreset(preset) {
   rangeError.value = ''
-  model.value = toModel(preset.range())
+  model.value = presetRange(preset.key, todayWib())
 }
 
 function isPresetActive(preset) {
-  const range = toModel(preset.range())
+  const range = presetRange(preset.key, todayWib())
   return range.from === model.value.from && range.to === model.value.to
 }
 
 const label = computed(() => {
-  const active = presets.find(isPresetActive)
+  const active = PRESETS.find(isPresetActive)
   if (active) return active.label
   if (!model.value.from || !model.value.to) return 'Pilih tanggal'
 
-  const start = formatter.format(parseDate(model.value.from).toDate(TIMEZONE))
-  const end = formatter.format(parseDate(model.value.to).toDate(TIMEZONE))
+  const start = formatDateOnly(model.value.from)
+  const end = formatDateOnly(model.value.to)
   return start === end ? start : `${start} – ${end}`
 })
 </script>
@@ -95,8 +80,8 @@ const label = computed(() => {
       <div class="flex items-stretch sm:divide-x divide-default">
         <div class="hidden flex-col justify-center sm:flex">
           <UButton
-            v-for="preset in presets"
-            :key="preset.label"
+            v-for="preset in PRESETS"
+            :key="preset.key"
             :label="preset.label"
             color="neutral"
             variant="ghost"

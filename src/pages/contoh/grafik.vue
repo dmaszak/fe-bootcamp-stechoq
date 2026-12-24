@@ -12,6 +12,7 @@ import { useTemplateRef } from 'vue'
 import { ACTIVITY } from '../../config/activityColors'
 import { formatWib, hourLabel, wibToUtc } from '../../utils/date'
 import { formatNumber, formatPercent } from '../../utils/format'
+import { toPareto } from '../../utils/pareto'
 
 // ---------------------------------------------------------------------------
 // 1. Produktivitas: batang output + garis OK ratio di sumbu kedua
@@ -65,23 +66,24 @@ const productivityOption = {
 // ---------------------------------------------------------------------------
 
 // Bentuk seperti GET /reports/defects: BE sudah mengurutkan dari jumlah
-// terbesar dan mengirim cumulativePct sebagai pecahan (asumsi, lihat KONTRAK-API.md)
+// terbesar dan mengirim cumulativePct sebagai PERSEN 0–100 (bukan pecahan).
+// toPareto() mengubahnya ke pecahan agar tetap memakai formatPercent.
 const defects = {
-  summary: { ngQty: 100 },
-  series: [
-    { defectName: 'Short shot', qty: 42, cumulativePct: 0.42 },
-    { defectName: 'Sink mark', qty: 27, cumulativePct: 0.69 },
-    { defectName: 'Flash', qty: 18, cumulativePct: 0.87 },
-    { defectName: 'Weld line', qty: 9, cumulativePct: 0.96 },
-    { defectName: 'Burn mark', qty: 4, cumulativePct: 1 }
-  ]
+  summary: { totalNg: 100, defectTypes: 5 },
+  series: toPareto([
+    { defectId: 1, code: 'DF-01', name: 'Short shot', qty: 42, cumulativePct: 42 },
+    { defectId: 3, code: 'DF-03', name: 'Sink mark', qty: 27, cumulativePct: 69 },
+    { defectId: 2, code: 'DF-02', name: 'Flash', qty: 18, cumulativePct: 87 },
+    { defectId: 6, code: 'DF-06', name: 'Weld line', qty: 9, cumulativePct: 96 },
+    { defectId: 8, code: 'DF-08', name: 'Burn mark', qty: 4, cumulativePct: 100 }
+  ])
 }
 
 const paretoOption = {
   tooltip: { trigger: 'axis' },
   legend: { top: 0 },
   grid: { left: 48, right: 56, bottom: 32, top: 40 },
-  xAxis: { type: 'category', data: defects.series.map(row => row.defectName) },
+  xAxis: { type: 'category', data: defects.series.map(row => row.name) },
   yAxis: [
     { type: 'value', name: 'pcs' },
     { type: 'value', min: 0, max: 1, axisLabel: { formatter: value => formatPercent(value) }, splitLine: { show: false } }
@@ -92,7 +94,7 @@ const paretoOption = {
       name: 'Kumulatif',
       type: 'line',
       yAxisIndex: 1,
-      data: defects.series.map(row => row.cumulativePct),
+      data: defects.series.map(row => row.cumulativeRatio),
       tooltip: { valueFormatter: value => formatPercent(value) },
       // Garis bantu 80%: aturan Pareto
       markLine: { symbol: 'none', data: [{ yAxis: 0.8 }], label: { formatter: '80%', position: 'insideStartTop' }, lineStyle: { type: 'dashed' } }

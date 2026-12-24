@@ -13,7 +13,7 @@ Kontrak antara FE dan BE yang dipakai starter repo ini dan ditiru persis oleh AP
 | Masterdata (shift sebagai acuan) | `src/api/shifts.js` dan `src/api/<entitas>.js` | Amel | 2 Nov |
 | Event Playground | `src/composables/useEventQueue.js`, `src/api/shiftSessions.js` | Bagus | 16 Nov |
 | Keadaan penuh Andon | `applyChange()` di `src/stores/andonLive.js`, pemetaan di `src/pages/andon/[code].vue` | Shodik | ~~30 Nov~~ ditetapkan BE P9 |
-| Laporan Analytics | `src/api/reports.js` | Rosa dan Safiar | sebelum P10 |
+| Laporan Analytics | `src/api/reports.js` | Rosa dan Safiar | ~~sebelum P10~~ ditetapkan BE P10 |
 
 ---
 
@@ -289,26 +289,31 @@ GET /reports/productivity|defects|downtime|oee?from=2026-10-01&to=2026-10-07&mac
 
 | Parameter | Arti |
 | --- | --- |
-| `from`, `to` | Tanggal produksi WIB `YYYY-MM-DD`, wajib, rentang maksimal 92 hari |
+| `from`, `to` | Tanggal produksi WIB `YYYY-MM-DD`, wajib, rentang maksimal 92 hari (kedua ujung dihitung) |
 | `machineIds`, `shiftIds`, `itemIds` | ID dipisah koma, opsional |
-| `groupBy` | `day` atau `shift` |
+| `groupBy` | `day` atau `shift` (hanya berpengaruh pada produktivitas) |
 
-- Respons `{ data: { summary, series }, meta: { filter, generatedAt } }`. Filter tidak valid → `400 INVALID_FILTER`.
-- Query URL halaman Analytics memakai nama parameter yang sama, jadi bisa diteruskan langsung ke API.
-- Mock hanya menyediakan `/reports/productivity`. Bentuk barisnya **(asumsi nama field)**:
+- Semua butuh izin `analytics:read`. Hanya sesi shift yang **sudah terkunci** yang dihitung.
+- Respons laporan `{ data, meta: { filter, generatedAt } }`. Filter tidak valid → `400 INVALID_FILTER`.
+- Daftar drill-down berhalaman: `page`, `limit` (maks 100), parameter filter yang sama ikut dikirim; `meta` berisi `page`, `limit`, `total` dan total tambahan per endpoint.
+- Rasio berupa **pecahan 4 desimal**, kecuali `cumulativePct` pada laporan defect yang berupa **persen 0–100** (1 desimal). FE mengubahnya ke pecahan hanya di `toPareto()` (`src/utils/pareto.js`).
+- Query URL halaman Analytics memakai nama parameter yang sama (`toParams()` di `src/utils/reportFilter.js`), jadi tautan bisa dibagikan.
+- Ekspor Excel dibuat di FE dengan SheetJS (`src/utils/export.js`); angka tetap angka, rasio diberi format `0.0%`.
 
-```json
-{
-  "summary": { "planQty": 21600, "output": 19941, "okQty": 19755, "ngQty": 186, "okRatio": 0.9907, "achievementRatio": 0.9232, "insufficientData": false },
-  "series": [
-    { "productionDate": "2026-10-01", "shiftId": 1, "shiftName": "Pagi", "planQty": 3600, "output": 3081, "okQty": 3030, "ngQty": 51, "okRatio": 0.9834, "achievementRatio": 0.8558, "insufficientData": false }
-  ]
-}
-```
+| Endpoint | `data` | Dipakai di |
+| --- | --- | --- |
+| `GET /reports/productivity` | `summary { totalActual, totalPlan, totalNg, achievement, okRatio }`, `series[] { period, productionDate, shiftId, shiftName, actual, plan, ng, okRatio }` (`shiftId`/`shiftName` null bila `groupBy=day`) | `pages/analytics/productivity.vue` |
+| `GET /reports/productivity/cycles` (+ `date`, `shiftId`, `machineId`) | `[] { id, occurredAt, productionDate, machineId, machineCode, shiftName, workOrderNumber, operatorName, ctActualSec \| null }`, `meta.ngQty` | drill-down batang Actual |
+| `GET /reports/defects` | `summary { totalNg, defectTypes }`, `series[] { defectId, code, name, qty, cumulativePct }` terurut turun | `pages/analytics/defects.vue` |
+| `GET /reports/defects/:defectId/logs` | `[] { id, occurredAt, productionDate, machineCode, workOrderNumber, operatorName, qty, note }`, `meta.totalQty` | drill-down batang defect |
+| `GET /reports/downtime` | `summary { unplannedMin, plannedMin, breakMin, downtimeMin }`, `series[] { productionDate, unplannedMin, plannedMin, breakMin }` | `pages/analytics/downtime.vue` |
+| `GET /reports/downtime/events?type=ABNORMALITY\|SETUP\|BREAK` (+ `date`) | `[] { id, type, productionDate, startedAt, endedAt, durationSec, machineCode, workOrderNumber, reasonCode, reasonName, targetSec, overTargetSec }`, `meta.totalSec`, `meta.totalMin` | drill-down batang downtime |
+| `GET /reports/oee` | `summary { oee, availability, performance, quality, oeeDelta, availabilityDelta, performanceDelta, qualityDelta, target, insufficientData, shiftCount, previous { from, to } }` (delta null bila tidak ada periode pembanding), `series[] { productionDate, oee, availability, performance, quality, deltaOee }`, `machines[] { machineId, machineCode, machineName, oee, availability, performance, quality, rank }` (rank 1 = terendah) | `pages/analytics/oee.vue` |
+| `GET /reports/oee/sessions` (+ `date`, `machineId`) | `[] { sessionId, productionDate, machineId, machineCode, shiftName, workOrderNumber, partNumber, actual, ng, oee, availability, performance, quality, lockedAt }` | drill-down titik tren / batang mesin |
+| `GET /reports/oee/sessions/:sessionId/breakdown` | `{ sessionId, productionDate, machineCode, shiftName, workOrderNumber, stored { a, p, q, oee }, recomputed { a, p, q, oee }, consistent, components { … }, events { downtime[], defects[] } }`; `404` bila sesi belum terkunci | `components/analytics/OeeBreakdown.vue` |
 
-- `shiftId` dan `shiftName` hanya ada bila `groupBy=shift`.
-- Baris tanpa produksi dikirim dengan `insufficientData: true` dan rasio `null`; FE menampilkan `-`, tetapi angka 0 tetap 0.
-- Laporan defect (Pareto) diasumsikan sudah terurut turun dan membawa `cumulativePct` sebagai **pecahan** 0–1 **(asumsi)**; contohnya ada di `src/pages/contoh/grafik.vue`.
+- `consistent: false` berarti angka tersimpan berbeda dengan hitung ulang: FE menampilkan peringatan merah, tidak memilih salah satu.
+- Mock (`mock/reports.cjs`) menyediakan kesembilan endpoint dengan data acak yang stabil: setiap tanggal × shift × mesin (kecuali Minggu) dianggap satu sesi terkunci.
 
 ## 10. Khusus server tiruan (di luar kontrak)
 
@@ -328,6 +333,6 @@ Dibawa ke BE sebelum P04, 2 Nov (sama dengan butir 2–8 di `docs/KEPUTUSAN.md`)
 4. Endpoint nonaktifkan dan field shift final. (Amel)
 5. ~~Bentuk keadaan penuh Andon, bentuk ack `andon:subscribe`, nama field KPI per jam, dan perubahan sesi/WO di `/andon`. (Shodik, paling lambat 30 Nov)~~ Terjawab BE P9: bagian 8; perubahan sesi/WO dikirim sebagai `state`.
 6. Event Change Part (2.9): belum dibuat di starter repo. (Bagus, paling lambat 16 Nov)
-7. Ekspor spreadsheet di FE (SheetJS) atau BE? (Rosa dan Safiar, sebelum P10)
+7. ~~Ekspor spreadsheet di FE (SheetJS) atau BE?~~ Terjawab BE P10: ekspor di FE dengan SheetJS, BE tidak menyediakan endpoint ekspor.
 8. ~~Cara Playground melanjutkan sesi terbuka setelah dimuat ulang.~~ Terjawab BE P6: `GET /shift-sessions?open=true`, `GET /shift-sessions/:id`, dan `details.shiftSessionId` pada `MACHINE_BUSY`; ack `join` membawa `output`, `state`, `since`.
 9. ~~Tabel transisi keadaan mesin final (BE P7).~~ Terjawab BE P7: tabel di bagian 7 tanpa perubahan; ack `join` dan detail sesi membawa `ng` dan `totals`.
